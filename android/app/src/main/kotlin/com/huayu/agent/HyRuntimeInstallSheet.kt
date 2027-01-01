@@ -149,11 +149,18 @@ object HyRuntimePreferences {
         prefs(context).edit().putString(KEY_CUSTOM_MIRROR_URL, url.trim()).apply()
     }
 
-    fun getManifestUrl(context: Context): String =
-        prefs(context).getString(KEY_MANIFEST_URL, DEFAULT_HYRUNTIME_MANIFEST_URL)
+    fun getManifestUrl(context: Context): String {
+        val raw = prefs(context).getString(KEY_MANIFEST_URL, DEFAULT_HYRUNTIME_MANIFEST_URL)
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
-            ?: DEFAULT_HYRUNTIME_MANIFEST_URL
+            ?: return DEFAULT_HYRUNTIME_MANIFEST_URL
+        return if (raw.contains("github.com/huayu-agent/hyruntime/")) {
+            prefs(context).edit().putString(KEY_MANIFEST_URL, DEFAULT_HYRUNTIME_MANIFEST_URL).apply()
+            DEFAULT_HYRUNTIME_MANIFEST_URL
+        } else {
+            raw
+        }
+    }
 
     fun setManifestUrl(context: Context, url: String) {
         val cleaned = url.trim().ifEmpty { DEFAULT_HYRUNTIME_MANIFEST_URL }
@@ -306,13 +313,15 @@ private fun candidateManifestUrls(
     manifestUrlInput: String,
     customMirrorUrl: String,
 ): List<String> {
-    val trimmedManifest = manifestUrlInput.trim().ifEmpty { DEFAULT_HYRUNTIME_MANIFEST_URL }
+    val normalizedManifest = manifestUrlInput.trim()
+        .takeIf { it.isNotEmpty() && !it.contains("github.com/huayu-agent/hyruntime/") }
+        ?: DEFAULT_HYRUNTIME_MANIFEST_URL
     val trimmedCustom = customMirrorUrl.trim()
     return when {
-        trimmedManifest != DEFAULT_HYRUNTIME_MANIFEST_URL -> listOf(trimmedManifest)
         mirrorSource == HyMirrorSourceChoice.Custom && trimmedCustom.isNotEmpty() -> {
             listOf("${trimmedCustom.trimEnd('/')}/manifest.json")
         }
+        normalizedManifest != DEFAULT_HYRUNTIME_MANIFEST_URL -> listOf(normalizedManifest)
         mirrorSource == HyMirrorSourceChoice.CnMirror -> {
             HyRuntimeMirrorResolver.DEFAULT_CHINA_MIRRORS.map {
                 "${it.baseUrl.trimEnd('/')}/manifest.json"
