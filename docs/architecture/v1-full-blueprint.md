@@ -376,7 +376,7 @@ impl HuayuAgentEngine {
 | `feature-artifacts` | `design-dawn`, `core-bridge` | 产物索引列表、Markdown / 代码 / Diff / 图片本地预览与 SAF 导出 |
 | `platform-keepalive` | `core-bridge` | `specialUse` Foreground Service、引用计数 `WakeLock`、`AlarmManager` 精准/降级闹钟、Vivo OriginOS 保活引导（**零 `WorkManager`**） |
 | `platform-shizuku` | `core-bridge` | 外部 Shizuku 安装/授权探测、受控命令代理、超时与取消透传 |
-| `platform-termux` | `core-bridge` | 外部 Termux `RUN_COMMAND` 桥接、授权校验与输出回收（**零内置 Ubuntu/proot**） |
+| `platform-termux` | `core-bridge` | 可插拔本地执行后端薄桥接：`RustNative`（内置轻量）/ 外部 **`Appine`**（首选防杀 CLI/编译，零源码混入、零 AGPL 传染）/ 外部 **`AVF / pKVM` Linux VM**（真内核虚拟机补位，按 `ro.virtualization.supported` 探测）/ `Termux`（兜底兼容）（**零内置 Ubuntu/proot/QEMU 镜像**） |
 | `debug-api` | `core-bridge` | `com.huayu.agent.debug-api` ContentProvider（直通 `core-rpc`、Release 五击+设备凭据门禁、`FrameMetrics` 6 阶段与四维 `SystemMetrics` 采集） |
 
 ---
