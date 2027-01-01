@@ -543,7 +543,6 @@ class HyWebViewEngine(
                 activeTabId = null
                 publishStateLocked()
             }
-            cookiePool.flush()
         }
         scope.cancel()
     }

@@ -84,7 +84,8 @@ object HyObservationScript {
 
           function isProtectedInput(el) {
             if (!el || el.nodeType !== 1) return false;
-            if (el.getAttribute('data-hy-protected') === 'true') return true;
+            var protAttr = el.getAttribute ? el.getAttribute('data-hy-protected') : null;
+            if (protAttr != null && String(protAttr).toLowerCase() === 'true') return true;
             var tag = (el.tagName || '').toLowerCase();
             if (tag !== 'input' && tag !== 'textarea') return false;
             var type = (el.getAttribute('type') || '').toLowerCase();
@@ -97,6 +98,32 @@ object HyObservationScript {
             }
             var fieldName = (el.getAttribute('name') || '') + ' ' + (el.getAttribute('id') || '');
             return !!(fieldName && SENSITIVE_NAME_RE.test(fieldName));
+          }
+
+          function isProtectedSubtree(el) {
+            var cur = el;
+            while (cur && cur.nodeType === 1) {
+              if (isProtectedInput(cur)) return true;
+              cur = cur.parentNode;
+            }
+            return false;
+          }
+
+          function safeText(el) {
+            if (!el || isProtectedSubtree(el)) return '';
+            if (el.nodeType === 3) return el.nodeValue || '';
+            if (el.nodeType !== 1) return '';
+            if (!el.querySelector || !el.querySelector('[data-hy-protected], input, textarea')) {
+              return el.innerText || el.textContent || '';
+            }
+            var clone = el.cloneNode(true);
+            var descendants = clone.querySelectorAll ? clone.querySelectorAll('*') : [];
+            for (var i = 0; i < descendants.length; i++) {
+              if (isProtectedInput(descendants[i]) && descendants[i].parentNode) {
+                descendants[i].parentNode.removeChild(descendants[i]);
+              }
+            }
+            return clone.innerText || clone.textContent || '';
           }
 
           function inferRole(el) {
@@ -133,20 +160,21 @@ object HyObservationScript {
           }
 
           function accessibleName(el) {
+            if (isProtectedSubtree(el)) return '';
             var aria = el.getAttribute('aria-label');
             if (aria) return clean(aria, 160);
             var labelledBy = el.getAttribute('aria-labelledby');
             if (labelledBy) {
               var parts = labelledBy.split(/\s+/).map(function(id) {
                 var target = document.getElementById(id);
-                return target ? target.innerText || target.textContent || '' : '';
+                return target ? safeText(target) : '';
               }).join(' ');
               if (clean(parts, 160)) return clean(parts, 160);
             }
             if (el.id) {
               try {
                 var lbl = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
-                if (lbl && clean(lbl.innerText, 160)) return clean(lbl.innerText, 160);
+                if (lbl && clean(safeText(lbl), 160)) return clean(safeText(lbl), 160);
               } catch (_) {}
             }
             var tag = el.tagName.toLowerCase();
@@ -154,7 +182,7 @@ object HyObservationScript {
               return clean(el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('name') || '', 160);
             }
             if (tag === 'img') return clean(el.getAttribute('alt') || '', 160);
-            return clean(el.innerText || el.textContent || el.getAttribute('title') || '', 160);
+            return clean(safeText(el) || el.getAttribute('title') || '', 160);
           }
 
           function ensureBackendId(el) {
@@ -365,7 +393,7 @@ object HyObservationScript {
                 if (!isProt && (tag === 'input' || tag === 'textarea' || tag === 'select')) {
                   val = clean(el.value, 64);
                 }
-                var name = (isInter || role === 'heading' || role === 'dialog' || role === 'alert' || role === 'status')
+                var name = (!isProt && (isInter || role === 'heading' || role === 'dialog' || role === 'alert' || role === 'status'))
                   ? accessibleName(el)
                   : '';
 
@@ -419,12 +447,22 @@ object HyObservationScript {
             var limit = Math.max(500, Math.min(50000, Number(maxChars) || 12000));
             var main = document.querySelector('article, main, [role="main"]') || document.body;
             var metaAuthor = document.querySelector('meta[name="author"], [rel="author"]');
-            var byline = metaAuthor ? clean(metaAuthor.getAttribute('content') || metaAuthor.innerText, 120) : null;
+            var byline = (metaAuthor && !isProtectedSubtree(metaAuthor))
+              ? clean(metaAuthor.getAttribute('content') || safeText(metaAuthor), 120)
+              : null;
             var raw = '';
-            if (main) {
+            if (main && !isProtectedSubtree(main)) {
               var clone = main.cloneNode(true);
-              var drop = clone.querySelectorAll('script, style, nav, footer, header, aside, noscript, input[type="password"]');
-              for (var i = 0; i < drop.length; i++) drop[i].remove();
+              var drop = clone.querySelectorAll('script, style, nav, footer, header, aside, noscript, input[type="password"], [data-hy-protected="true"]');
+              for (var i = 0; i < drop.length; i++) {
+                if (drop[i].parentNode) drop[i].parentNode.removeChild(drop[i]);
+              }
+              var remaining = clone.querySelectorAll ? clone.querySelectorAll('*') : [];
+              for (var j = 0; j < remaining.length; j++) {
+                if (isProtectedInput(remaining[j]) && remaining[j].parentNode) {
+                  remaining[j].parentNode.removeChild(remaining[j]);
+                }
+              }
               raw = (clone.innerText || clone.textContent || '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
             }
             var truncated = raw.length > limit;

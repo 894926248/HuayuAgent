@@ -115,6 +115,9 @@ object HyObservationSpec {
         "(?i)(?:^|[_\\-.\\s])(password|passwd|passcode|otp|totp|2fa|mfa|cvv|cvc|secret|api[_-]?key|access[_-]?token)(?:$|[_\\-.\\s])",
     )
 
+    internal fun isSensitiveFieldName(raw: String): Boolean =
+        raw.isNotBlank() && SENSITIVE_NAME_REGEX.containsMatchIn(raw)
+
     fun isProtected(props: Map<String, Any?>): Boolean {
         val flag = props["protected"]
         if (flag == true || flag?.toString().equals("true", ignoreCase = true)) return true
@@ -202,7 +205,9 @@ object HyObservationSpec {
                             if (list.any { it.name == "protected" }) list
                             else list + HyAxProperty("protected", true)
                         }
+                    val safeName = if (!node.value.isNullOrEmpty() && node.name == node.value) null else node.name
                     node.copy(
+                        name = safeName,
                         value = null,
                         properties = safeProps,
                         childIds = emptyList(),
@@ -499,6 +504,7 @@ object HyObservationRenderer {
             for (n in entry.nodes) byId[n.nodeId] = n
 
             fun bannerText(node: HyAxNode): String {
+                if (HyObservationSpec.isProtectedNode(node)) return ""
                 val direct = HyObservationSpec.clean(node.name, 140)
                 if (direct.isNotEmpty()) return direct
                 val parts = mutableListOf<String>()
@@ -508,7 +514,7 @@ object HyObservationRenderer {
                     if (id in seen || joinedLen >= 140) return
                     seen.add(id)
                     val cur = byId[id] ?: return
-                    if (cur.ignored) return
+                    if (cur.ignored || HyObservationSpec.isProtectedNode(cur)) return
                     if (cur.role == "StaticText" && !cur.name.isNullOrBlank()) {
                         val cleaned = HyObservationSpec.clean(cur.name, 140)
                         if (cleaned.isNotEmpty()) {
