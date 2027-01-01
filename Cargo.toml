@@ -29,6 +29,7 @@ members = [
     "crates/types",
     "crates/events",
     "crates/ports",
+    "crates/automations",
 ]
 
 [workspace.package]
