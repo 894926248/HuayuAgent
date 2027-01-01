@@ -3,6 +3,8 @@ package com.huayu.agent
 import android.app.Application
 import android.net.nsd.NsdManager
 import android.os.PowerManager
+import java.security.MessageDigest
+import java.util.Locale
 import com.huayu.agent.bridge.contracts.CoreRpcClient
 import com.huayu.agent.bridge.runtime.AndroidHostBridge
 import com.huayu.agent.bridge.runtime.KeystoreSecretStore
@@ -112,6 +114,7 @@ class HuayuAgentApplication : Application(), DebugApiHost {
         hyRuntimeInstaller = HyRuntimeInstaller(
             installDir = File(noBackupFilesDir, HYRUNTIME_INSTALL_DIR),
         )
+        seedBundledHyRuntimeIfNeeded()
         browserEngine = HyWebViewEngine(this)
         browserController = HyBrowserSessionController(
             webViewEngine = browserEngine,
@@ -121,8 +124,76 @@ class HuayuAgentApplication : Application(), DebugApiHost {
     fun resolveAccountHome(accountId: String, createIfMissing: Boolean = false): File =
         HyCliInstaller.resolveAccountHome(accountHomesDir, accountId, createIfMissing)
 
+    /**
+     * Extracts the bundled ~3.66 MB Alpine aarch64 `HyRuntime` tarball from APK assets into
+     * `noBackupFilesDir/hyruntime` on first launch, verifying SHA-256 against `manifest.json`.
+     * Zero network required; `HyRuntimeInstaller` remains available for future upgrades.
+     */
+    private fun seedBundledHyRuntimeIfNeeded() {
+        if (hyRuntimeInstaller.loadInstalledMetadata() != null) return
+        Thread({
+            runCatching {
+                val manifestRaw = assets.open("$BUNDLED_HYRUNTIME_ASSET_DIR/manifest.json")
+                    .bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val m = JSONObject(manifestRaw)
+                val version = m.getString("version").trim()
+                val arch = m.optString("arch", "arm64-v8a").trim()
+                val relPath = m.getString("relativePath").trim()
+                val expectedSize = m.getLong("compressedSizeBytes")
+                val extractedSize = m.getLong("extractedSizeBytes")
+                val expectedSha = m.getString("sha256Hex").trim().lowercase(Locale.ROOT)
+                require(!relPath.contains("..") && !relPath.startsWith("/"))
+
+                val targetDir = File(noBackupFilesDir, HYRUNTIME_INSTALL_DIR).apply { mkdirs() }
+                val targetFile = File(targetDir, relPath)
+                if (targetFile.isFile && targetFile.length() == expectedSize) return@runCatching
+
+                val tmpFile = File(targetDir, "$relPath.seed.tmp")
+                val digest = MessageDigest.getInstance("SHA-256")
+                assets.open("$BUNDLED_HYRUNTIME_ASSET_DIR/$relPath").use { input ->
+                    tmpFile.outputStream().use { output ->
+                        val buf = ByteArray(16 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            digest.update(buf, 0, n)
+                            output.write(buf, 0, n)
+                        }
+                    }
+                }
+                val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                if (actualSha != expectedSha || tmpFile.length() != expectedSize) {
+                    tmpFile.delete()
+                    return@runCatching
+                }
+                targetFile.parentFile?.mkdirs()
+                if (!tmpFile.renameTo(targetFile)) {
+                    tmpFile.copyTo(targetFile, overwrite = true)
+                    tmpFile.delete()
+                }
+                val metaFile = File(targetDir, HyRuntimeInstaller.METADATA_FILE_NAME)
+                metaFile.writeText(
+                    buildString {
+                        append("{\n")
+                        append("  \"version\": \"").append(version).append("\",\n")
+                        append("  \"arch\": \"").append(arch).append("\",\n")
+                        append("  \"relativePath\": \"").append(relPath).append("\",\n")
+                        append("  \"compressedSizeBytes\": ").append(expectedSize).append(",\n")
+                        append("  \"extractedSizeBytes\": ").append(extractedSize).append(",\n")
+                        append("  \"sha256Hex\": \"").append(expectedSha).append("\",\n")
+                        append("  \"installedAtEpochMs\": ").append(System.currentTimeMillis()).append(",\n")
+                        append("  \"mirrorId\": \"bundled-apk\"\n")
+                        append("}\n")
+                    },
+                    Charsets.UTF_8,
+                )
+            }
+        }, "hyruntime-bundled-seed").apply { isDaemon = true; start() }
+    }
+
     private companion object {
         const val HYRUNTIME_INSTALL_DIR = "hyruntime"
+        const val BUNDLED_HYRUNTIME_ASSET_DIR = "hyruntime"
         const val HY_CLI_METADATA_DIR = "hy_cli"
         const val ACCOUNTS_DIR = "accounts"
     }
