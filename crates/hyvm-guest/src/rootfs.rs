@@ -1,0 +1,271 @@
+use base64::{Engine, engine::general_purpose::STANDARD};
+use flate2::read::GzDecoder;
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File},
+    io::{self, Read, Seek, Write},
+    path::{Component, Path, PathBuf},
+};
+
+const CHUNK: usize = 256 << 10;
+// tmpfs shares RAM with the OS, previous tree, upload and new tree.
+#[cfg(target_os = "android")]
+fn tree_budget() -> io::Result<u64> {
+    // SAFETY: sysconf takes only a property selector, no pointers.
+    let (pages, size) = unsafe {
+        (
+            libc::sysconf(libc::_SC_PHYS_PAGES),
+            libc::sysconf(libc::_SC_PAGESIZE),
+        )
+    };
+    if pages <= 0 || size <= 0 {
+        return Err(io::Error::other("guest memory unavailable"));
+    }
+    Ok(pages as u64 * size as u64 / 4)
+}
+#[cfg(not(target_os = "android"))]
+fn tree_budget() -> io::Result<u64> {
+    Ok((512 << 20) / 4)
+}
+const MARKER: &str = ".extracted-sha256";
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Chunk {
+    pub id: String,
+    sha256: String,
+    offset: u64,
+    total_size: u64,
+    data_base64: String,
+    finish: bool,
+}
+struct Transfer {
+    file: File,
+    hash: Sha256,
+    sha: String,
+    total: u64,
+    offset: u64,
+    id: String,
+}
+pub(super) struct Store {
+    pub root: PathBuf,
+    upload: Option<Transfer>,
+}
+impl Default for Store {
+    fn default() -> Self {
+        let base = std::env::var_os("TMPDIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/tmp"));
+        Self::new(base.join("hyruntime"))
+    }
+}
+impl Store {
+    pub fn new(base: PathBuf) -> Self {
+        Self {
+            root: base.join("rootfs"),
+            upload: None,
+        }
+    }
+    pub fn status(&self) -> io::Result<Option<String>> {
+        let mut sha = String::new();
+        match File::open(self.root.join(MARKER))
+            .and_then(|file| file.take(65).read_to_string(&mut sha))
+        {
+            Ok(_) if valid_hash(&sha) => Ok(Some(sha)),
+            Ok(_) => Err(io::ErrorKind::InvalidData.into()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+    pub fn put(&mut self, chunk: Chunk) -> Result<(), &'static str> {
+        let invalid = "ROOTFS_INVALID_CHUNK";
+        let io_error = |_| "ROOTFS_STORAGE_FAILED";
+        let data = STANDARD.decode(chunk.data_base64).map_err(|_| invalid)?;
+        let end = chunk.offset.checked_add(data.len() as u64).ok_or(invalid)?;
+        if data.is_empty()
+            || data.len() > CHUNK
+            || !valid_hash(&chunk.sha256)
+            || chunk.total_size > tree_budget().map_err(io_error)?
+            || end > chunk.total_size
+            || chunk.finish != (end == chunk.total_size)
+        {
+            return Err(invalid);
+        }
+        let base = self.root.parent().unwrap();
+        if chunk.offset == 0 {
+            let mut builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+            builder.recursive(true).create(base).map_err(io_error)?;
+            self.upload = Some(Transfer {
+                file: tempfile::tempfile_in(base).map_err(io_error)?,
+                hash: Sha256::new(),
+                sha: chunk.sha256.clone(),
+                total: chunk.total_size,
+                offset: 0,
+                id: chunk.id.clone(),
+            });
+        }
+        let upload = self.upload.as_mut().ok_or(invalid)?;
+        if (upload.offset, upload.total, &upload.sha, &upload.id)
+            != (chunk.offset, chunk.total_size, &chunk.sha256, &chunk.id)
+        {
+            return Err(invalid);
+        }
+        upload.file.write_all(&data).map_err(io_error)?;
+        upload.hash.update(data);
+        upload.offset = end;
+        if !chunk.finish {
+            return Ok(());
+        }
+        let mut done = self.upload.take().unwrap();
+        if done.file.metadata().map_err(io_error)?.len() != done.total
+            || format!("{:x}", done.hash.finalize()) != done.sha
+        {
+            return Err("ROOTFS_CHECKSUM_MISMATCH");
+        }
+        done.file.rewind().map_err(io_error)?;
+        let stage = tempfile::tempdir_in(base).map_err(io_error)?;
+        unpack(done.file, stage.path()).map_err(|_| "ROOTFS_EXTRACTION_FAILED")?;
+        File::create_new(stage.path().join(MARKER))
+            .and_then(|mut f| f.write_all(done.sha.as_bytes()))
+            .map_err(io_error)?;
+        publish(stage.path(), &self.root).map_err(io_error)
+    }
+}
+fn valid_hash(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+fn publish(stage: &Path, root: &Path) -> io::Result<()> {
+    #[cfg(target_os = "android")]
+    if root.try_exists()? {
+        use std::{ffi::CString, os::unix::ffi::OsStrExt};
+        let a = CString::new(stage.as_os_str().as_bytes())?;
+        let b = CString::new(root.as_os_str().as_bytes())?;
+        // SAFETY: NUL-terminated paths live through renameat2. TempDir then owns the old tree.
+        if unsafe {
+            libc::syscall(
+                libc::SYS_renameat2,
+                libc::AT_FDCWD,
+                a.as_ptr(),
+                libc::AT_FDCWD,
+                b.as_ptr(),
+                libc::RENAME_EXCHANGE,
+            )
+        } != 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        return Ok(());
+    }
+    fs::rename(stage, root)
+}
+
+// Normalize before creating any links. Every resulting target first walks up
+// real directories to the tree root, then descends without parent components.
+pub(super) fn relative_target(parent: &Path, target: &Path) -> io::Result<PathBuf> {
+    let mut normalized: PathBuf = parent
+        .components()
+        .filter(|c| matches!(c, Component::Normal(_)))
+        .collect();
+    let depth = normalized.components().count();
+    for part in target.components() {
+        match part {
+            Component::RootDir => normalized.clear(),
+            Component::Normal(s) => normalized.push(s),
+            Component::CurDir => (),
+            Component::ParentDir if normalized.pop() => (),
+            _ => return Err(io::ErrorKind::InvalidData.into()),
+        }
+    }
+    let mut result = PathBuf::new();
+    for _ in 0..depth {
+        result.push("..");
+    }
+    result.push(normalized);
+    Ok(result)
+}
+
+#[test]
+fn links_remain_inside_root() {
+    assert_eq!(
+        relative_target(Path::new("./bin"), Path::new("/bin/busybox")).unwrap(),
+        Path::new("../bin/busybox")
+    );
+    for target in ["../../escape", "/../escape"] {
+        assert!(relative_target(Path::new("./bin"), Path::new(target)).is_err());
+    }
+}
+
+fn unpack(file: File, stage: &Path) -> io::Result<()> {
+    let invalid = io::ErrorKind::InvalidData;
+    let mut tar = tar::Archive::new(GzDecoder::new(file).take(tree_budget()?));
+    let mut links = Vec::new();
+    let mut files = 0;
+    // Same entry ceiling as the host HyRuntimeArchiveExtractor. Raw entries
+    // disallow extension records allocating unbounded names or sparse files.
+    for (index, item) in tar.entries()?.raw(true).enumerate() {
+        let mut entry = item?;
+        let path = entry.path()?.into_owned();
+        if index >= 65536
+            || path
+                .components()
+                .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
+        {
+            return Err(invalid.into());
+        }
+        let dest = stage.join(&path);
+        let kind = entry.header().entry_type();
+        if kind.is_dir() {
+            fs::create_dir_all(dest)?;
+            continue;
+        }
+        let parent = path.parent().ok_or(invalid)?;
+        fs::create_dir_all(stage.join(parent))?;
+        if kind.is_file() {
+            let mut output = File::create_new(dest)?;
+            if io::copy(&mut entry, &mut output)? != entry.size() {
+                return Err(invalid.into());
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                output
+                    .set_permissions(fs::Permissions::from_mode(entry.header().mode()? & 0o777))?;
+            }
+            files += 1;
+        } else if kind.is_symlink() {
+            let target = entry.link_name()?.ok_or(invalid)?;
+            links.push((dest, relative_target(parent, &target)?));
+        } else {
+            return Err(invalid.into());
+        }
+    }
+    let mut stream = tar.into_inner();
+    io::copy(&mut stream, &mut io::sink())?;
+    if stream.limit() == 0 || files == 0 {
+        return Err(invalid.into());
+    }
+    #[cfg(target_os = "android")]
+    {
+        let resolver = stage.join("etc/resolv.conf");
+        if !resolver.try_exists()? {
+            fs::create_dir_all(stage.join("etc"))?;
+            let config = match fs::read("/etc/resolv.conf") {
+                Ok(data) => data,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => b"nameserver 127.0.0.1\n".to_vec(),
+                Err(e) => return Err(e),
+            };
+            File::create_new(resolver)?.write_all(&config)?;
+        }
+    }
+    for (dest, target) in links {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, dest)?;
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_file(target, dest)?;
+    }
+    Ok(())
+}

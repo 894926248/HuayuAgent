@@ -13,6 +13,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
+import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
@@ -27,11 +28,11 @@ import org.json.JSONObject
 /** Microdroid supplies the OS. Neither boot files nor commands are opened on the host. */
 class AndroidAvfVmSessionBridge internal constructor(
     private val managerLookup: () -> Any?,
-    private val openSession: suspend (Any, HyExecRequest) -> HyExecResult,
+    private val openSession: suspend (Any, File, HyExecRequest) -> HyExecResult,
 ) : AvfVmSessionBridge {
     constructor(context: Context) : this(
         { lookupManager(context) },
-        { manager, request -> withContext(Dispatchers.IO) { runVm(context, manager, request) } },
+        { manager, root, request -> withContext(Dispatchers.IO) { runVm(context, manager, root, request) } },
     )
 
     private val active = ConcurrentHashMap<Job, HyExecRequest>()
@@ -47,7 +48,7 @@ class AndroidAvfVmSessionBridge internal constructor(
                 active[session] = request
                 try {
                     session.ensureActive()
-                    openSession(manager, request).copy(durationMs = elapsed())
+                    openSession(manager, rootfs, request).copy(durationMs = elapsed())
                 } finally {
                     active.remove(session)
                 }
@@ -179,17 +180,66 @@ class AndroidAvfVmSessionBridge internal constructor(
             val timeout = flag("timedOut")
             val cancelled = flag("cancelled")
             val truncated = flag("truncated")
-            if (response.has("errorCode") || flag("ok") != (code == 0) || (code == 0 && (timeout || cancelled))) {
+            val error = if (response.has("errorCode")) text("errorCode") else null
+            if (flag("ok") != (code == 0) || (code == 0 && (timeout || cancelled || error != null))) {
                 throw IOException(BRIDGE_ERROR)
             }
-            val (out, a) = truncateOutputUtf8(text("stdout"), limit)
-            val (err, b) = truncateOutputUtf8(text("stderr"), limit)
-            return HyExecResult(HyExecBackendKind.HyVm, code, out, if (cancelled) "HYVM_CANCELLED" else err,
-                truncated || a || b, timeout, 0)
+            return guestResult(code, text("stdout"), text("stderr"), error, cancelled, timeout, truncated, limit)
         }
 
-        private suspend fun runVm(context: Context, manager: Any, request: HyExecRequest) = lifecycle.withLock {
-            withPayloadRecovery(manager) { runVmOnce(context, manager, request) }
+        internal fun guestResult(code: Int, stdout: String, stderr: String, error: String?, cancelled: Boolean,
+                                 timeout: Boolean, truncated: Boolean, limit: Int): HyExecResult {
+            val detail = when {
+                cancelled -> "HYVM_CANCELLED"
+                error == null -> stderr
+                stderr.isEmpty() -> error
+                else -> "$error: $stderr"
+            }
+            val (out, a) = truncateOutputUtf8(stdout, limit)
+            val (err, b) = truncateOutputUtf8(detail, limit)
+            return HyExecResult(HyExecBackendKind.HyVm, code, out, err, truncated || a || b, timeout, 0)
+        }
+
+        internal suspend fun streamArchive(archive: File, size: Long, send: suspend (Long, String, Boolean) -> HyExecResult?): HyExecResult? {
+            val buffer = ByteArray(256 shl 10)
+            DataInputStream(archive.inputStream()).use { input ->
+                var offset = 0L
+                while (offset < size) {
+                    currentCoroutineContext().ensureActive()
+                    val count = minOf(buffer.size.toLong(), size - offset).toInt()
+                    input.readFully(buffer, 0, count)
+                    val finish = offset + count == size
+                    if (finish && input.read() != -1) throw IOException("HyRuntime size changed")
+                    val data = Base64.getEncoder().encodeToString(if (count == buffer.size) buffer else buffer.copyOf(count))
+                    send(offset, data, finish)?.let { return it }
+                    offset += count
+                }
+            }
+            return null
+        }
+
+        private suspend fun sync(vm: Any, root: File, id: String, limit: Int): HyExecResult? {
+            val installer = HyRuntimeInstaller(requireNotNull(root.parentFile))
+            val metadata = installer.loadInstalledMetadata() ?: throw IOException("Missing HyRuntime metadata")
+            val manifest = metadata.manifest()
+            val sha = manifest.normalizedSha256
+            fun message(op: String) = JSONObject().put("op", op).put("id", id)
+            suspend fun exchange(body: JSONObject) = withTimeoutOrNull(HyExecRequest.DEFAULT_TIMEOUT_MS) {
+                transact(vm, body, id)
+            } ?: throw IOException("HyRuntime sync timeout")
+            val status = exchange(message("rootfs_status"))
+            if (status.get("ok") != true) return result(status, limit)
+            val ready = status.get("ready") as? Boolean ?: throw IOException(BRIDGE_ERROR)
+            if (ready && status.get("sha256") == sha) return null
+            return streamArchive(installer.resolveTargetFile(manifest), manifest.compressedSizeBytes) { offset, data, finish ->
+                val reply = exchange(message("rootfs_put_chunk").put("sha256", sha).put("offset", offset)
+                    .put("totalSize", manifest.compressedSizeBytes).put("dataBase64", data).put("finish", finish))
+                if (reply.get("ok") == true) null else result(reply, limit)
+            }
+        }
+
+        private suspend fun runVm(context: Context, manager: Any, root: File, request: HyExecRequest) = lifecycle.withLock {
+            withPayloadRecovery(manager) { runVmOnce(context, manager, root, request) }
         }
 
         internal suspend fun <T> withPayloadRecovery(manager: Any, boot: suspend () -> T): T {
@@ -203,7 +253,7 @@ class AndroidAvfVmSessionBridge internal constructor(
             }
         }
 
-        private suspend fun runVmOnce(context: Context, manager: Any, request: HyExecRequest): HyExecResult {
+        private suspend fun runVmOnce(context: Context, manager: Any, root: File, request: HyExecRequest): HyExecResult {
             val configType = Class.forName("$AVF.VirtualMachineConfig")
             val type = Class.forName("${configType.name}\$Builder")
             val builder = type.getConstructor(Context::class.java).newInstance(context)
@@ -227,6 +277,7 @@ class AndroidAvfVmSessionBridge internal constructor(
                     initialPing { transact(vm, message("ping"), id) }
                 }
                 if (ping == null || ping.get("ok") != true) throw IOException(BRIDGE_ERROR)
+                sync(vm, root, id, request.maxOutputBytes)?.let { return it }
                 val exec = message("exec").put("cmd", request.command).put("args", JSONArray(request.args))
                     .put("cwd", request.workingDir).put("env", JSONObject()).put("timeoutMs", request.timeoutMs)
                 val budget = request.timeoutMs.coerceAtMost(Long.MAX_VALUE - HyExecRequest.DEFAULT_TIMEOUT_MS) + HyExecRequest.DEFAULT_TIMEOUT_MS
