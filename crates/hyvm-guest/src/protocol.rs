@@ -222,7 +222,7 @@ impl Server {
                     active.insert(response.id.clone(), flag.clone());
                 }
                 let store = self.1.read().expect("rootfs lock");
-                let launch = || {
+                let launch = |diagnostic: &mut Option<String>| {
                     #[cfg(target_os = "android")]
                     {
                         let store = store.as_ref().map_err(|_| io::ErrorKind::NotConnected)?;
@@ -233,15 +233,23 @@ impl Server {
                             command::prepare(&store.root, &cmd, cwd.as_deref(), true)?;
                         match spawn(primary.args(&args).envs(&env)) {
                             Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
-                                let mut loader =
-                                    command::prepare(&store.root, &cmd, cwd.as_deref(), false)?;
-                                spawn(loader.args(&args).envs(&env))
+                                command::prepare(&store.root, &cmd, cwd.as_deref(), false)
+                                    .and_then(|mut loader| spawn(loader.args(&args).envs(&env)))
+                                    .inspect_err(|loader| {
+                                        *diagnostic = Some(launch_detail(
+                                            &store.root,
+                                            primary.get_program(),
+                                            &e,
+                                            loader,
+                                        ));
+                                    })
                             }
                             result => result,
                         }
                     }
                     #[cfg(not(target_os = "android"))]
                     {
+                        let _ = diagnostic;
                         let mut command = Command::new(&cmd);
                         command.args(&args).envs(&env);
                         if let Some(dir) = &cwd {
@@ -250,7 +258,8 @@ impl Server {
                         spawn(&mut command)
                     }
                 };
-                let result = launch().and_then(|child| {
+                let mut diagnostic = None;
+                let result = launch(&mut diagnostic).and_then(|child| {
                     execute(
                         child,
                         Duration::from_millis(timeout_ms.get()),
@@ -264,7 +273,10 @@ impl Server {
                     .map_err(|_| io::Error::other("registry"))?
                     .remove(&response.id);
                 if let Err(e) = result {
-                    if e.kind() == io::ErrorKind::NotFound {
+                    if let Some(detail) = diagnostic {
+                        response.fail("EXEC_FAILED");
+                        response.stderr = detail;
+                    } else if e.kind() == io::ErrorKind::NotFound {
                         response.fail("COMMAND_NOT_FOUND");
                         response.exit_code = 127;
                         let name = cmd.rsplit('/').next().unwrap();
@@ -287,6 +299,79 @@ impl Server {
         };
         write_response(writer, response)
     }
+}
+
+fn mount_options(root: &std::path::Path, mounts: &str) -> Option<String> {
+    mounts
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_ascii_whitespace();
+            let mount = fields
+                .nth(1)?
+                .replace("\\040", " ")
+                .replace("\\011", "\t")
+                .replace("\\012", "\n")
+                .replace("\\134", "\\");
+            let options = fields.nth(1)?;
+            root.starts_with(&mount).then_some((mount.len(), options))
+        })
+        .max_by_key(|(len, _)| *len)
+        .map(|(_, options)| {
+            // Never echo mount sources, labels or key/value options into RPC errors.
+            options
+                .split(',')
+                .filter(|opt| opt.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+}
+
+#[test]
+fn mount_diagnostic_matches_components_and_omits_values() {
+    let mounts = "dev / ext4 ro 0 0\ndev /mnt ext4 rw 0 0\ndev /mnt/vm\\040disk ext4 rw,nosuid,noexec,context=private 0 0\ndev /mnt/vm\\040disk/root ext4 ro 0 0";
+    assert_eq!(
+        mount_options(std::path::Path::new("/mnt/vm disk/rootfs"), mounts).as_deref(),
+        Some("rw,nosuid,noexec")
+    );
+}
+
+#[cfg(target_os = "android")]
+fn launch_detail(
+    root: &std::path::Path,
+    target: &std::ffi::OsStr,
+    primary: &io::Error,
+    loader: &io::Error,
+) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let describe = |error: &io::Error| match error.raw_os_error() {
+        Some(errno) => format!("{:?}({errno})", error.kind()),
+        None => format!("{:?}(none)", error.kind()),
+    };
+    let mount = if loader.kind() == io::ErrorKind::PermissionDenied {
+        std::fs::read_to_string("/proc/self/mounts")
+            .ok()
+            .and_then(|s| mount_options(root, &s))
+            .unwrap_or_else(|| "unavailable".into())
+    } else {
+        "not_checked".into()
+    };
+    let mode = match root.join("lib/ld-musl-aarch64.so.1").metadata() {
+        Ok(meta) => format!("{:04o}", meta.permissions().mode() & 0o7777),
+        Err(e) => describe(&e),
+    };
+    let target = target
+        .to_str()
+        .filter(|s| {
+            s.len() <= 256
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"/._+-".contains(&b))
+        })
+        .unwrap_or("redacted");
+    format!(
+        "exec_chroot={}; exec_loader={}; mount={mount}; target={target}; loader_mode={mode}",
+        describe(primary),
+        describe(loader)
+    )
 }
 
 fn drain(mut pipe: impl Read) -> io::Result<(String, bool)> {
