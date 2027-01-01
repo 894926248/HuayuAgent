@@ -180,10 +180,12 @@ impl Server {
                     Ok(store) => match store.put(chunk) {
                         Ok(()) => (),
                         Err(rootfs::PutError::Protocol(code)) => reply.fail(code),
-                        Err(rootfs::PutError::Storage(kind)) => reply.storage_failure(format!(
-                            "{}: {kind:?}",
-                            store.root.parent().unwrap().display()
-                        )),
+                        Err(rootfs::PutError::Storage(step, kind)) => {
+                            reply.storage_failure(format!(
+                                "{}: {step}: {kind:?}",
+                                store.root.parent().unwrap().display()
+                            ))
+                        }
                     },
                 }
                 reply
