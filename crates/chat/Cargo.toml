@@ -1,0 +1,15 @@
+[package]
+name = "huayu-agent-chat"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+huayu-agent-events = { path = "../events" }
+huayu-agent-ports = { path = "../ports" }
+huayu-agent-types = { path = "../types" }
+serde_json.workspace = true
+
+[lints]
+workspace = true

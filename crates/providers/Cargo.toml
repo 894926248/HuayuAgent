@@ -1,0 +1,17 @@
+[package]
+name = "huayu-agent-providers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+huayu-agent-ports = { path = "../ports" }
+huayu-agent-types = { path = "../types" }
+serde.workspace = true
+serde_json.workspace = true
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls"] }
+tokio = { version = "1", features = ["rt", "time", "sync", "macros"] }
+
+[lints]
+workspace = true
