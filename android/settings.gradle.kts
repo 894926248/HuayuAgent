@@ -24,4 +24,5 @@ include(
     ":platform-keepalive",
     ":platform-shizuku",
     ":platform-termux",
+    ":platform-browser",
 )

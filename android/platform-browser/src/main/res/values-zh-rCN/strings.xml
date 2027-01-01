@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hy_browser_title">HyBrowser</string>
+    <string name="hy_browser_mode_headed">有头</string>
+    <string name="hy_browser_mode_headless">无头</string>
+    <string name="hy_browser_url_label">地址</string>
+    <string name="hy_browser_url_placeholder">https://example.com</string>
+    <string name="hy_browser_action_go">前往</string>
+    <string name="hy_browser_action_back">后退</string>
+    <string name="hy_browser_action_forward">前进</string>
+    <string name="hy_browser_action_reload">刷新</string>
+    <string name="hy_browser_action_snapshot">快照</string>
+    <string name="hy_browser_action_new_tab">新建标签页</string>
+    <string name="hy_browser_action_close_tab">关闭标签页</string>
+    <string name="hy_browser_action_resume">继续执行</string>
+    <string name="hy_browser_action_hide">转入后台</string>
+    <string name="hy_browser_headless_title">无头会话运行中</string>
+    <string name="hy_browser_headless_subtitle">后台离屏运行并共享 Cookie 会话池，可随时切到有头模式查看或接管。</string>
+    <string name="hy_browser_needs_you_login">检测到需要登录，请在浏览器内手动完成登录后再继续。</string>
+    <string name="hy_browser_needs_you_2fa">检测到需要双重验证，请在浏览器内手动完成后再继续。</string>
+    <string name="hy_browser_needs_you_challenge">检测到人机验证，请在浏览器内手动完成后再继续。</string>
+    <string name="hy_browser_tab_default">新标签页</string>
+    <string name="hy_browser_tab_count">%1$d 个标签页</string>
+    <string name="hy_browser_loading">加载中…</string>
+    <string name="hy_browser_error_invalid_url">仅允许访问 http://、https:// 或 about:blank 地址。</string>
+    <string name="hy_browser_error_unavailable">当前浏览器后端不可用。</string>
+</resources>

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hy_browser_title">HyBrowser</string>
+    <string name="hy_browser_mode_headed">Headed</string>
+    <string name="hy_browser_mode_headless">Headless</string>
+    <string name="hy_browser_url_label">Address</string>
+    <string name="hy_browser_url_placeholder">https://example.com</string>
+    <string name="hy_browser_action_go">Go</string>
+    <string name="hy_browser_action_back">Back</string>
+    <string name="hy_browser_action_forward">Forward</string>
+    <string name="hy_browser_action_reload">Reload</string>
+    <string name="hy_browser_action_snapshot">Snapshot</string>
+    <string name="hy_browser_action_new_tab">New tab</string>
+    <string name="hy_browser_action_close_tab">Close tab</string>
+    <string name="hy_browser_action_resume">Resume agent</string>
+    <string name="hy_browser_action_hide">Hide view</string>
+    <string name="hy_browser_headless_title">Headless session active</string>
+    <string name="hy_browser_headless_subtitle">Running off-screen with the shared cookie pool. Switch to Headed to inspect or take over.</string>
+    <string name="hy_browser_needs_you_login">Sign-in required. Complete login directly in the browser, then resume.</string>
+    <string name="hy_browser_needs_you_2fa">Two-factor verification required. Finish verification in the browser, then resume.</string>
+    <string name="hy_browser_needs_you_challenge">Human verification challenge detected. Complete it manually in the browser, then resume.</string>
+    <string name="hy_browser_tab_default">New Tab</string>
+    <string name="hy_browser_tab_count">%1$d tabs</string>
+    <string name="hy_browser_loading">Loading…</string>
+    <string name="hy_browser_error_invalid_url">Only http://, https://, or about:blank URLs are allowed.</string>
+    <string name="hy_browser_error_unavailable">Browser backend is currently unavailable.</string>
+</resources>
