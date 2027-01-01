@@ -8,6 +8,10 @@ import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.Locale
+import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.deleteRecursively
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Installation strategy used by [HyCliInstaller] for a cataloged official CLI.
@@ -113,7 +117,7 @@ object HyCliCatalog {
             id = "claude",
             displayName = "Claude Code CLI",
             officialUrl = "https://claude.ai/install.sh",
-            npmPackage = null,
+            npmPackage = "@anthropic-ai/claude-code",
             binaryName = "claude",
             versionArgs = listOf("--version"),
             installMethod = HyCliInstallMethod.Script,
@@ -142,7 +146,7 @@ object HyCliCatalog {
             id = "opencode",
             displayName = "OpenCode CLI",
             officialUrl = "https://opencode.ai/install",
-            npmPackage = null,
+            npmPackage = "opencode-ai",
             binaryName = "opencode",
             versionArgs = listOf("--version"),
             installMethod = HyCliInstallMethod.Script,
@@ -196,8 +200,8 @@ data class HyCliInstallMetadata(
 ) {
     init {
         require(version.isNotBlank()) { "HyCliInstallMetadata version must not be blank" }
-        require(backend == HyExecBackendKind.HyVm || backend == HyExecBackendKind.HyExtBridge) {
-            "HyCliInstallMetadata backend must be a Linux backend (HyVm or HyExtBridge)"
+        require(backend in setOf(HyExecBackendKind.HyShell, HyExecBackendKind.HyVm, HyExecBackendKind.HyExtBridge)) {
+            "Unsupported CLI backend: $backend"
         }
         require(installedAtEpochMs >= 0L) { "HyCliInstallMetadata installedAtEpochMs must be non-negative" }
         require(HyCliCatalogEntry.BINARY_NAME_REGEX.matches(binaryName)) {
@@ -329,8 +333,8 @@ sealed interface HyCliUninstallResult {
 }
 
 /**
- * One-tap official CLI installer engine routing through [HyExecRouter]
- * (`HyVm` preferred when ready, `HyExtBridge` fallback).
+ * Uses the HTTPS registry and embedded Node for npm packages when configured. Other
+ * installations route through [HyExecRouter] (`HyVm` preferred, `HyExtBridge` fallback).
  *
  * Security invariants:
  * - Zero bundled third-party CLI binaries.
@@ -347,6 +351,8 @@ class HyCliInstaller(
     private val clockMs: () -> Long = System::currentTimeMillis,
     private val commandTimeoutMs: Long = DEFAULT_COMMAND_TIMEOUT_MS,
     private val verifyTimeoutMs: Long = DEFAULT_VERIFY_TIMEOUT_MS,
+    private val npmInstaller: HyNpmRegistryInstaller? = null,
+    private val nodeRunner: HyNodeRunner? = null,
 ) {
     @Volatile
     var currentState: HyCliInstallState = HyCliInstallState.Idle
@@ -397,6 +403,24 @@ class HyCliInstaller(
         preferredBackend: HyExecBackendKind? = null,
     ): HyCliStatus {
         val entry = HyCliCatalog.findById(cliId) ?: return HyCliStatus.UnknownCli(cliId)
+        if (npmInstaller != null && entry.npmPackage != null) {
+            return withContext(Dispatchers.IO) {
+                try {
+                    val pkg = entry.npmPackage
+                    val npm = npmInstaller.loadInstalledMetadata(pkg)
+                        ?: return@withContext HyCliStatus.NotInstalled(entry.id)
+                    val dir = npmInstaller.resolveInstallDir(pkg)
+                    val js = File(dir, npm.entryJsRelativePath).canonicalFile
+                    if (npm.packageName != pkg || !js.toPath().startsWith(dir.toPath())) {
+                        return@withContext HyCliStatus.Error(entry.id, HyCliError(HyCliErrorCode.METADATA_ERROR, "Invalid npm metadata"))
+                    }
+                    if (!js.isFile) return@withContext HyCliStatus.NotInstalled(entry.id, "Missing npm entry")
+                    verifyNpm(entry, dir, js, npm.version, npm.installedAtEpochMs)
+                } catch (exc: IOException) {
+                    HyCliStatus.Error(entry.id, HyCliError(HyCliErrorCode.VERIFICATION_FAILED, sanitizeOutput(exc.toString())))
+                }
+            }
+        }
         val backend = when (val resolved = resolveLinuxBackend(preferredBackend)) {
             is BackendResolution.Selected -> resolved.kind
             is BackendResolution.Failed -> {
@@ -448,6 +472,7 @@ class HyCliInstaller(
     /**
      * Uninstalls [cliId] from the active Linux backend and removes its local metadata JSON.
      */
+    @OptIn(ExperimentalPathApi::class)
     suspend fun uninstall(
         cliId: String,
         preferredBackend: HyExecBackendKind? = null,
@@ -464,6 +489,22 @@ class HyCliInstaller(
 
         if (isCancelled()) {
             return HyCliUninstallResult.Cancelled(entry.id)
+        }
+
+        if (npmInstaller != null && entry.npmPackage != null) {
+            return withContext(Dispatchers.IO) {
+                try {
+                    val dir = npmInstaller.resolveInstallDir(entry.npmPackage).toPath()
+                    // Do not follow links in a package when removing it.
+                    dir.deleteRecursively()
+                    Files.deleteIfExists(npmInstaller.metadataFileFor(entry.npmPackage).toPath())
+                    Files.deleteIfExists(metadataFileFor(entry.id).toPath())
+                    currentState = HyCliInstallState.Idle
+                    HyCliUninstallResult.Success(entry.id, HyExecBackendKind.HyShell)
+                } catch (exc: IOException) {
+                    HyCliUninstallResult.Failed(entry.id, HyCliError(HyCliErrorCode.UNINSTALL_FAILED, sanitizeOutput(exc.toString())))
+                }
+            }
         }
 
         val backend = when (val resolved = resolveLinuxBackend(preferredBackend)) {
@@ -598,6 +639,36 @@ class HyCliInstaller(
         emit(HyCliInstallState.ResolvingBackend(entry.id), 0.1f)
         if (isCancelled()) {
             return emit(HyCliInstallState.Cancelled(entry.id, stage = "ResolvingBackend"))
+        }
+
+        if (npmInstaller != null && entry.npmPackage != null) {
+            val backend = HyExecBackendKind.HyShell // App-native runtime, not a Linux VM or external bridge.
+            emit(HyCliInstallState.Downloading(entry.id, backend, "Fetching ${entry.npmPackage}@latest"), 0.35f)
+            var errorCode = HyCliErrorCode.INSTALL_FAILED
+            try {
+                val npm = withContext(Dispatchers.IO) {
+                    npmInstaller.install(entry.npmPackage, versionOrLatest = "latest", isCancelled = isCancelled)
+                }
+                emit(HyCliInstallState.Installing(entry.id, backend, "Installed ${entry.displayName} package"), 0.7f)
+                if (isCancelled()) return emit(HyCliInstallState.Cancelled(entry.id, "Installing"))
+                emit(HyCliInstallState.Verifying(entry.id, backend), 0.9f)
+                if (isCancelled()) return emit(HyCliInstallState.Cancelled(entry.id, "Verifying"))
+                errorCode = HyCliErrorCode.VERIFICATION_FAILED
+                val status = withContext(Dispatchers.IO) {
+                    verifyNpm(entry, npm.installDir, npm.entryJsPath, npm.version, clockMs())
+                }
+                if (isCancelled()) return emit(HyCliInstallState.Cancelled(entry.id, "Verifying"))
+                if (status is HyCliStatus.Error) return emit(HyCliInstallState.Failed(entry.id, status.error))
+                val metadata = requireNotNull((status as HyCliStatus.Installed).metadata)
+                errorCode = HyCliErrorCode.METADATA_ERROR
+                withContext(Dispatchers.IO) { persistMetadata(entry.id, metadata) }
+                return emit(HyCliInstallState.Installed(entry.id, metadata), 1f)
+            } catch (exc: IOException) {
+                if (exc is HyNpmInstallException && exc.code == HyNpmErrorCode.CANCELLED) {
+                    return emit(HyCliInstallState.Cancelled(entry.id, "Downloading"))
+                }
+                return emit(HyCliInstallState.Failed(entry.id, HyCliError(errorCode, sanitizeOutput(exc.toString()))))
+            }
         }
 
         val backend = when (val resolved = resolveLinuxBackend(preferredBackend)) {
@@ -863,6 +934,38 @@ class HyCliInstaller(
 
         // State: Installed
         return emit(HyCliInstallState.Installed(cliId = entry.id, metadata = metadata), 1.0f)
+    }
+
+    private suspend fun verifyNpm(
+        entry: HyCliCatalogEntry,
+        dir: File,
+        js: File,
+        packageVersion: String,
+        installedAt: Long,
+    ): HyCliStatus {
+        val version = if (nodeRunner == null) {
+            sanitizeOutput(packageVersion)
+        } else {
+            // Verification is not an authenticated account session. Give each CLI a private probe HOME.
+            val home = resolveAccountHome(File(metadataDir, "probe-homes"), entry.id, createIfMissing = true)
+            if (!home.isDirectory) throw IOException("Cannot create verification HOME")
+            val result = nodeRunner.run(
+                args = listOf(js.absolutePath, "--version"),
+                cwd = dir.absolutePath,
+                env = mapOf("HOME" to home.absolutePath),
+                timeoutMs = 20_000L,
+            )
+            val output = parseVersion(result.stdout)
+            if (result.timedOut || result.exitCode != 0 || output == null) {
+                val detail = sanitizeOutput(result.stderr).ifBlank {
+                    if (result.timedOut) "Node verification timed out" else "No valid version (exit=${result.exitCode})"
+                }
+                return HyCliStatus.Error(entry.id, HyCliError(HyCliErrorCode.VERIFICATION_FAILED, detail, result.exitCode))
+            }
+            output
+        }
+        val metadata = HyCliInstallMetadata(version, HyExecBackendKind.HyShell, installedAt, entry.binaryName)
+        return HyCliStatus.Installed(entry.id, version, metadata.backend, metadata)
     }
 
     private suspend fun resolveLinuxBackend(preferredBackend: HyExecBackendKind?): BackendResolution {
