@@ -15,6 +15,10 @@ import com.huayu.agent.platform.browser.HyWebViewEngine
 import com.huayu.agent.platform.exec.HyCliInstaller
 import com.huayu.agent.platform.exec.AndroidAvfVmSessionBridge
 import com.huayu.agent.platform.exec.AvfHyVmRunner
+import com.huayu.agent.platform.exec.HyBackendStatus
+import com.huayu.agent.platform.exec.HyExecBackendKind
+import com.huayu.agent.platform.exec.HyExecRequest
+import com.huayu.agent.platform.exec.HyExecResult
 import com.huayu.agent.platform.exec.HyRuntimeArchiveExtractor
 import com.huayu.agent.platform.exec.HyExecRouter
 import com.huayu.agent.platform.exec.HyExtBridgeBackend
@@ -33,6 +37,8 @@ import com.huayu.agent.platform.keepalive.AndroidWakeLockBackend
 import com.huayu.agent.platform.keepalive.RefCountWakeLock
 import com.huayu.agent.platform.keepalive.VivoKeepAliveGuide
 import java.io.File
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -69,8 +75,14 @@ class HuayuAgentApplication : Application(), DebugApiHost {
 
     private val host by lazy {
         AndroidHostBridge(
-            KeystoreSecretStore(this), AlarmSchedulerAdapter(this),
-            RefCountWakeLock(AndroidWakeLockBackend(requireNotNull(getSystemService(PowerManager::class.java)))),
+            secretStore = KeystoreSecretStore(this),
+            alarmScheduler = AlarmSchedulerAdapter(this),
+            wakeLockPort = RefCountWakeLock(
+                AndroidWakeLockBackend(requireNotNull(getSystemService(PowerManager::class.java))),
+            ),
+            execHandler = ::handleExecBridgeAction,
+            vmHandler = ::handleVmBridgeAction,
+            browserHandler = ::handleBrowserBridgeAction,
         )
     }
     private val runtime by lazy { NativeCoreRpcClient(this, host) }
@@ -80,9 +92,13 @@ class HuayuAgentApplication : Application(), DebugApiHost {
     override val activeWakeLocks: Int get() = host.wakeLockPort.activeHoldCount()
     override fun hostCapabilities(): JSONObject = JSONObject()
         .put("exactAlarms", host.alarmScheduler.canScheduleExactAlarms())
-        .put("externalBridges", org.json.JSONArray(host.externalBridges.keys.map { it.name }))
+        .put("externalBridges", JSONArray(host.externalBridges.keys.map { it.name }))
         .put("hyzukuTls", ::hyzukuTlsProvider.isInitialized)
+        .put("execRouter", ::execRouter.isInitialized)
+        .put("execHandler", ::execRouter.isInitialized)
+        .put("vmHandler", ::execRouter.isInitialized)
         .put("browserController", ::browserController.isInitialized)
+        .put("browserHandler", ::browserController.isInitialized)
         .put("hyRuntimeInstaller", ::hyRuntimeInstaller.isInitialized)
         .put("cliInstaller", ::cliInstaller.isInitialized)
 
@@ -129,6 +145,247 @@ class HuayuAgentApplication : Application(), DebugApiHost {
 
     fun resolveAccountHome(accountId: String, createIfMissing: Boolean = false): File =
         HyCliInstaller.resolveAccountHome(accountHomesDir, accountId, createIfMissing)
+
+    private fun handleExecBridgeAction(action: String, payload: JSONObject): JSONObject {
+        if (!::execRouter.isInitialized) {
+            return bridgeError("EXEC_NOT_INITIALIZED", "Exec router is not initialized yet")
+        }
+        return when (action) {
+            "probe_all", "list" -> {
+                val statuses = runBlocking { execRouter.probeAll() }
+                val backends = JSONObject()
+                statuses.forEach { (kind, status) ->
+                    backends.put(kind.name, encodeBackendStatus(kind, status))
+                }
+                JSONObject()
+                    .put("ok", true)
+                    .put("backends", backends)
+            }
+
+            "probe" -> {
+                val rawKind = payload.optionalNonBlankString("backend")
+                    ?: payload.optionalNonBlankString("kind")
+                if (rawKind == null) {
+                    val statuses = runBlocking { execRouter.probeAll() }
+                    val backends = JSONObject()
+                    statuses.forEach { (kind, status) ->
+                        backends.put(kind.name, encodeBackendStatus(kind, status))
+                    }
+                    return JSONObject()
+                        .put("ok", true)
+                        .put("backends", backends)
+                }
+                val kind = parseExecBackendKind(rawKind)
+                    ?: return bridgeError("INVALID_ARGUMENT", "Unsupported exec backend kind")
+                val status = runBlocking { execRouter.probe(kind) }
+                encodeBackendStatus(kind, status).put("ok", true)
+            }
+
+            "execute", "exec" -> {
+                val preferredRaw = payload.optionalNonBlankString("preferredBackend")
+                    ?: payload.optionalNonBlankString("backend")
+                val preferredBackend = if (preferredRaw != null) {
+                    parseExecBackendKind(preferredRaw)
+                        ?: return bridgeError("INVALID_ARGUMENT", "Unsupported exec backend kind")
+                } else {
+                    null
+                }
+                val request = buildExecRequest(
+                    payload = payload,
+                    preferredBackend = preferredBackend,
+                    defaultAllowFallback = true,
+                )
+                val result = runBlocking { execRouter.execute(request) }
+                encodeExecResult(result)
+            }
+
+            "cancel" -> {
+                execRouter.cancelActive(payload.optionalNonBlankString("commandId"))
+                JSONObject()
+                    .put("ok", true)
+                    .put("status", "cancel_requested")
+            }
+
+            else -> bridgeError("UNSUPPORTED_ACTION", "Unsupported exec action")
+        }
+    }
+
+    private fun handleVmBridgeAction(action: String, payload: JSONObject): JSONObject {
+        if (!::execRouter.isInitialized) {
+            return bridgeError("VM_NOT_INITIALIZED", "Exec router is not initialized yet")
+        }
+        return when (action) {
+            "probe", "status" -> {
+                val status = runBlocking { execRouter.probe(HyExecBackendKind.HyVm) }
+                val hyRuntimeInstalled = ::hyRuntimeInstaller.isInitialized &&
+                    hyRuntimeInstaller.loadInstalledMetadata() != null
+                encodeBackendStatus(HyExecBackendKind.HyVm, status)
+                    .put("ok", true)
+                    .put("hyRuntimeInstalled", hyRuntimeInstalled)
+            }
+
+            "execute", "exec" -> {
+                val request = buildExecRequest(
+                    payload = payload,
+                    preferredBackend = HyExecBackendKind.HyVm,
+                    defaultAllowFallback = false,
+                )
+                val result = runBlocking { execRouter.execute(request) }
+                encodeExecResult(result)
+            }
+
+            "cancel" -> {
+                execRouter.cancelActive(payload.optionalNonBlankString("commandId"))
+                JSONObject()
+                    .put("ok", true)
+                    .put("backend", HyExecBackendKind.HyVm.name)
+                    .put("status", "cancel_requested")
+            }
+
+            else -> bridgeError("UNSUPPORTED_ACTION", "Unsupported vm action")
+        }
+    }
+
+    private fun handleBrowserBridgeAction(action: String, payload: JSONObject): JSONObject {
+        if (!::browserController.isInitialized) {
+            return bridgeError("BROWSER_NOT_INITIALIZED", "Browser controller is not initialized yet")
+        }
+        if (action == "sync_site_cookies") {
+            val origin = payload.optionalNonBlankString("origin")
+                ?: return bridgeError("INVALID_ARGUMENT", "Missing required origin field")
+            val targetId = payload.optionalNonBlankString("targetId")
+            val summary = runBlocking { browserController.syncSiteCookies(origin, targetId) }
+            return JSONObject()
+                .put("ok", summary.ok)
+                .put("origin", summary.origin)
+                .put("syncedCount", summary.syncedCount)
+                .put("skippedCount", summary.skippedCount)
+                .apply {
+                    summary.errorCode?.let { put("code", it) }
+                }
+        }
+        val raw = runBlocking {
+            browserController.dispatchRpcJson("browser.$action", payload.toString())
+        }
+        return JSONObject(raw)
+    }
+
+    private fun buildExecRequest(
+        payload: JSONObject,
+        preferredBackend: HyExecBackendKind?,
+        defaultAllowFallback: Boolean,
+    ): HyExecRequest = HyExecRequest(
+        command = payload.requireNonBlankString("command"),
+        args = payload.optionalStringList("args"),
+        workingDir = payload.optionalNonBlankString("workingDir"),
+        projectId = payload.optionalNonBlankString("projectId"),
+        preferredBackend = preferredBackend,
+        allowFallback = payload.optBoolean("allowFallback", defaultAllowFallback),
+        commandId = payload.optionalNonBlankString("commandId"),
+        timeoutMs = payload.optionalPositiveLong("timeoutMs", HyExecRequest.DEFAULT_TIMEOUT_MS),
+        maxOutputBytes = payload.optionalPositiveInt("maxOutputBytes", HyExecRequest.DEFAULT_MAX_OUTPUT_BYTES),
+    )
+
+    private fun encodeBackendStatus(kind: HyExecBackendKind, status: HyBackendStatus): JSONObject {
+        val obj = JSONObject().put("backend", kind.name)
+        return when (status) {
+            is HyBackendStatus.Available -> obj
+                .put("status", "available")
+                .apply {
+                    status.version?.let { put("version", it) }
+                    status.detail?.let { put("detail", it) }
+                }
+
+            HyBackendStatus.NotInstalled -> obj.put("status", "not_installed")
+            is HyBackendStatus.PermissionDenied -> obj
+                .put("status", "permission_denied")
+                .put("reasonCode", status.reasonCode)
+
+            is HyBackendStatus.Unsupported -> obj
+                .put("status", "unsupported")
+                .put("reasonCode", status.reasonCode)
+
+            is HyBackendStatus.Unavailable -> obj
+                .put("status", "unavailable")
+                .put("reasonCode", status.reasonCode)
+        }
+    }
+
+    private fun encodeExecResult(result: HyExecResult): JSONObject = JSONObject()
+        .put("ok", true)
+        .put("backendUsed", result.backendUsed.name)
+        .put("exitCode", result.exitCode)
+        .put("stdout", result.stdout)
+        .put("stderr", result.stderr)
+        .put("truncated", result.truncated)
+        .put("timedOut", result.timedOut)
+        .put("durationMs", result.durationMs)
+
+    private fun parseExecBackendKind(raw: String): HyExecBackendKind? =
+        HyExecBackendKind.entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) }
+
+    private fun bridgeError(code: String, message: String): JSONObject = JSONObject()
+        .put("ok", false)
+        .put("code", code)
+        .put("message", message)
+
+    private fun JSONObject.requireNonBlankString(key: String): String {
+        if (!has(key) || isNull(key)) {
+            throw IllegalArgumentException("Missing required string field")
+        }
+        val value = get(key) as? String
+            ?: throw IllegalArgumentException("Expected string field")
+        val trimmed = value.trim()
+        if (trimmed.isEmpty()) {
+            throw IllegalArgumentException("Required string field must not be blank")
+        }
+        return trimmed
+    }
+
+    private fun JSONObject.optionalNonBlankString(key: String): String? {
+        if (!has(key) || isNull(key)) return null
+        val value = get(key) as? String
+            ?: throw IllegalArgumentException("Expected optional string field")
+        val trimmed = value.trim()
+        return trimmed.ifEmpty { null }
+    }
+
+    private fun JSONObject.optionalStringList(key: String): List<String> {
+        if (!has(key) || isNull(key)) return emptyList()
+        val array = get(key) as? JSONArray
+            ?: throw IllegalArgumentException("Expected string array field")
+        return buildList(array.length()) {
+            for (i in 0 until array.length()) {
+                val item = array.get(i) as? String
+                    ?: throw IllegalArgumentException("Expected string array element")
+                add(item)
+            }
+        }
+    }
+
+    private fun JSONObject.optionalPositiveLong(key: String, defaultValue: Long): Long {
+        if (!has(key) || isNull(key)) return defaultValue
+        val value = when (val raw = get(key)) {
+            is Number -> raw.toLong()
+            else -> throw IllegalArgumentException("Expected numeric field")
+        }
+        if (value <= 0L) {
+            throw IllegalArgumentException("Numeric field must be positive")
+        }
+        return value
+    }
+
+    private fun JSONObject.optionalPositiveInt(key: String, defaultValue: Int): Int {
+        if (!has(key) || isNull(key)) return defaultValue
+        val value = when (val raw = get(key)) {
+            is Number -> raw.toInt()
+            else -> throw IllegalArgumentException("Expected numeric field")
+        }
+        if (value <= 0) {
+            throw IllegalArgumentException("Numeric field must be positive")
+        }
+        return value
+    }
 
     /**
      * Extracts the bundled ~3.66 MB Alpine aarch64 `HyRuntime` tarball from APK assets into

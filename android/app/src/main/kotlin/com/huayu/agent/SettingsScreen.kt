@@ -1683,6 +1683,7 @@ private fun findHyVmMissingRuntimeStringResOrNull(rawMessage: String?): Int? {
         upper.contains("HYVM_RUNTIME_NOT_ATTACHED") -> R.string.app_cli_missing_runtime_hyvm_runtime_not_attached
         upper.contains("HYVM_SDK_TOO_OLD") -> R.string.app_cli_missing_runtime_hyvm_sdk_too_old
         upper.contains("HYVM_INSUFFICIENT_STORAGE") -> R.string.app_cli_missing_runtime_hyvm_insufficient_storage
+        upper.contains("HYVM_VM_START_FAILED") -> R.string.app_cli_missing_runtime_hyvm_vm_start_failed
         upper.contains("HYVM_PROBE_ERROR") -> R.string.app_cli_missing_runtime_hyvm_probe_error
         else -> null
     }
