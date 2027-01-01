@@ -38,6 +38,7 @@ members = [
     "crates/workers",
     "crates/chat",
     "crates/providers",
+    "crates/rpc",
 ]
 
 [workspace.package]
