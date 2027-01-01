@@ -46,7 +46,7 @@
    - 新增核心功能是否同步在 `core-rpc` 与 `com.huayu.agent.debug-api` 暴露可测契约（严禁为测业务数据而编写 UI 盲点脚本）；
    - `huayu_agent_bench.py` 是否启用跨进程设备独占锁、默认脱敏日志、独立落档（滚动保留）、可控急停与断点留现场。
 5. **`DawnUI` 质感、双语与防假完工**：
-   - `android/design-dawn` 及各 `feature-*` 页面是否遵守 `DawnUI/DawnPalette` 视觉原语，杜绝深蓝黑框套娃、1px 刺眼灰边与大段灰色解释副标题；
+   - `android/design-dawn` 及各 `feature-*` 页面是否严格使用权威控件库 [`DawnUI`](https://dawnui.csuyincs.dpdns.org/) 同源还原的 `DawnControls.kt` / `DawnTopBarControls.kt` / `DawnOverlayControls.kt`（弹簧曲线 `cubic-bezier(.34, 1.56, .64, 1)`、原地加载/成功/报错按钮、滑块分段器、触感输入框、内联错误提示条），严禁退回粗糙默认控件、深蓝黑框套娃、1px 刺眼灰边与大段灰色解释副标题；须验证小屏、横屏、字体放大、长文案、深浅主题、返回手势与触控区域；
    - 所有中文标签、表头、表单名与按钮是否设置合理 `min-width` / 不折行与弹性约束，绝无竖排挤碎或截断；
    - 所有用户可见文案是否落入 `zh-CN` / `en-US` 双语资源（零硬编码裸中文/英文）；
    - 新增函数、配置字段、`core-rpc` 方法、UniFFI 接口与 Gradle 模块是否完成端到端真实接线（严禁死代码、空桩与假单测）；

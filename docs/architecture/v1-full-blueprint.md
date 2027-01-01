@@ -367,7 +367,7 @@ impl HuayuAgentEngine {
 | 模块 | 依赖方向 | 职责与核心纪律 |
 | :--- | :--- | :--- |
 | `app` | 全部 `feature-*` + `platform-*` + `design-dawn` + `core-bridge` + `debug-api` | `Application` 初始化、单 Activity Compose 导航、`zh-CN`/`en-US` 资源与主题装配 |
-| `design-dawn` | 无业务依赖 | `DawnPalette`、`DawnTypography`、`DawnControls.kt`、`DawnTopBarControls.kt`、`DawnOverlayControls.kt`（对齐 HuayuOS 风格，禁 AI 深蓝黑套娃） |
+| `design-dawn` | 无业务依赖 | 对齐权威控件库 [`DawnUI`](https://dawnui.csuyincs.dpdns.org/) 与 HuayuOS `android-client-v2`：`DawnPalette`、`DawnTypography`、`DawnControls.kt`、`DawnTopBarControls.kt`、`DawnOverlayControls.kt`（统一 Token、弹簧曲线 `cubic-bezier(.34, 1.56, .64, 1)` 与微交互状态机：原地加载/成功/报错按钮、滑块分段器、触感输入框、内联错误条；严禁退回粗糙默认控件或深蓝黑套娃） |
 | `core-bridge` | 契约层无业务依赖；运行时层绑定 `uniffi.huayu_agent_core` + `libhuayu_agent_core.so` | 分两子包解耦：`contracts/`（Wave 1 交付 `CoreRpcClient`、`HostBridgePort`、`SecretStore`、`AlarmSchedulerPort`、`WakeLockPort`、`ExternalBridgePort` 契约桩，零 `.so` 依赖）与 `runtime/` + `uniffi/` + `jniLibs/`（Wave 3 交付真实绑定与 Android Keystore AES-GCM 实现） |
 | `feature-chat` | `design-dawn`, `core-bridge` | 多模型流式对话、推理块折叠、附件选择、Tool Loop 卡片、取消/重试 |
 | `feature-items` | `design-dawn`, `core-bridge` | `Bot` / `Chat` 列表、`Item` 任务卡状态机、`Needs you` 多题单选/多选/推荐/自定义决策卡 |
