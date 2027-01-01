@@ -476,7 +476,7 @@ internal object HyBrowserJsonCodec {
         .put("canGoForward", tab.canGoForward)
         .put("needsYouReason", tab.needsYouReason?.wireName ?: JSONObject.NULL)
 
-    private fun <T> encodeResult(
+    internal fun <T> encodeResult(
         result: HyBrowserActionResult<T>,
         valueEncoder: ((T) -> Any?)? = null,
     ): String {
