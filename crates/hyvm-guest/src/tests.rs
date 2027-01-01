@@ -92,12 +92,63 @@ fn upload(server: &Server, data: &[u8], sha: &str) -> serde_json::Value {
     send(mid, &data[mid..], true)
 }
 #[test]
+fn selects_first_writable_directory_and_removes_probe() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocked = dir.path().join("blocked");
+    std::fs::write(&blocked, b"not a directory").unwrap();
+    let chosen = dir.path().join("chosen");
+    let unused = dir.path().join("unused");
+    let store =
+        rootfs::Store::select([Ok(blocked), Ok(chosen.clone()), Ok(unused.clone())]).unwrap();
+    assert_eq!(store.root, chosen.join("hyruntime/rootfs"));
+    assert_eq!(
+        std::fs::read_dir(chosen.join("hyruntime")).unwrap().count(),
+        0
+    );
+    assert!(!unused.exists());
+}
+
+#[test]
+fn unavailable_storage_reports_probe_errors_without_raw_messages() {
+    let store = rootfs::Store::select([Err(io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        "secret",
+    ))]);
+    let server = Server(Mutex::default(), std::sync::RwLock::new(store));
+    let reply = rpc(&server, serde_json::json!({"op":"rootfs_status","id":"s"}));
+    assert_eq!(reply["errorCode"], "ROOTFS_STORAGE_FAILED");
+    assert_eq!(
+        reply["stderr"],
+        "no writable directory: current_dir: PermissionDenied"
+    );
+    assert_eq!(
+        rpc(&server, serde_json::json!({"op":"ping","id":"p"}))["ok"],
+        true
+    );
+}
+
+#[test]
+fn selected_directory_loss_reports_path_and_kind() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = rootfs::Store::select([Ok(dir.path().to_owned())]).unwrap();
+    let base = dir.path().join("hyruntime");
+    std::fs::remove_dir(&base).unwrap();
+    let server = Server(Mutex::default(), std::sync::RwLock::new(Ok(store)));
+    let reply = rpc(
+        &server,
+        serde_json::json!({"op":"rootfs_put_chunk","id":"u","sha256":"0".repeat(64),"totalSize":1,"offset":0,"dataBase64":"YQ==","finish":true}),
+    );
+    assert_eq!(reply["errorCode"], "ROOTFS_STORAGE_FAILED");
+    assert_eq!(reply["stderr"], format!("{}: NotFound", base.display()));
+}
+
+#[test]
 fn upload_status_and_checksum() {
     use sha2::{Digest, Sha256};
     let dir = tempfile::tempdir().unwrap();
     let server = Server(
         Mutex::default(),
-        std::sync::RwLock::new(rootfs::Store::new(dir.path().to_owned())),
+        std::sync::RwLock::new(Ok(rootfs::Store::new(dir.path().to_owned()))),
     );
     let status = || rpc(&server, serde_json::json!({"op":"rootfs_status","id":"s"}));
     assert_eq!(status()["ready"], false);
@@ -121,7 +172,7 @@ fn rejects_traversal() {
     let dir = tempfile::tempdir().unwrap();
     let server = Server(
         Mutex::default(),
-        std::sync::RwLock::new(rootfs::Store::new(dir.path().to_owned())),
+        std::sync::RwLock::new(Ok(rootfs::Store::new(dir.path().to_owned()))),
     );
     for name in [b"../escape".as_slice(), b"/outside"] {
         let data = fixture(name);

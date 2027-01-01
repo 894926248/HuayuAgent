@@ -51,15 +51,65 @@ pub(super) struct Store {
     pub root: PathBuf,
     upload: Option<Transfer>,
 }
-impl Default for Store {
-    fn default() -> Self {
-        let base = std::env::var_os("TMPDIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("/tmp"));
-        Self::new(base.join("hyruntime"))
-    }
+pub(super) enum PutError {
+    Protocol(&'static str),
+    Storage(io::ErrorKind),
 }
+
+fn probe(base: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.recursive(true).create(base)?;
+    let mut file = tempfile::NamedTempFile::new_in(base)?;
+    file.write_all(b"1")?;
+    file.close()
+}
+
 impl Store {
+    #[cfg(target_os = "android")]
+    pub fn discover() -> Result<Self, String> {
+        let candidates = std::env::var_os("TMPDIR")
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from)
+            .into_iter()
+            .chain(
+                [
+                    "/data/local/tmp",
+                    "/mnt/encryptedstore",
+                    "/mnt/scratch",
+                    "/dev/shm",
+                    "/tmp",
+                ]
+                .map(PathBuf::from),
+            );
+        // Resolve cwd only if all earlier candidates failed.
+        Self::select(
+            candidates
+                .map(Ok)
+                .chain(std::iter::once_with(std::env::current_dir)),
+        )
+    }
+
+    pub fn select(
+        candidates: impl IntoIterator<Item = io::Result<PathBuf>>,
+    ) -> Result<Self, String> {
+        let mut failures = Vec::new();
+        for path in candidates {
+            let base = match path {
+                Ok(dir) => dir.join("hyruntime"),
+                Err(e) => {
+                    failures.push(format!("current_dir: {:?}", e.kind()));
+                    continue;
+                }
+            };
+            match probe(&base) {
+                Ok(()) => return Ok(Self::new(base)),
+                Err(e) => failures.push(format!("{}: {:?}", base.display(), e.kind())),
+            }
+        }
+        Err(format!("no writable directory: {}", failures.join("; ")))
+    }
     pub fn new(base: PathBuf) -> Self {
         Self {
             root: base.join("rootfs"),
@@ -77,11 +127,14 @@ impl Store {
             Err(e) => Err(e),
         }
     }
-    pub fn put(&mut self, chunk: Chunk) -> Result<(), &'static str> {
-        let invalid = "ROOTFS_INVALID_CHUNK";
-        let io_error = |_| "ROOTFS_STORAGE_FAILED";
-        let data = STANDARD.decode(chunk.data_base64).map_err(|_| invalid)?;
-        let end = chunk.offset.checked_add(data.len() as u64).ok_or(invalid)?;
+    pub fn put(&mut self, chunk: Chunk) -> Result<(), PutError> {
+        let invalid = || PutError::Protocol("ROOTFS_INVALID_CHUNK");
+        let io_error = |e: io::Error| PutError::Storage(e.kind());
+        let data = STANDARD.decode(chunk.data_base64).map_err(|_| invalid())?;
+        let end = chunk
+            .offset
+            .checked_add(data.len() as u64)
+            .ok_or_else(invalid)?;
         if data.is_empty()
             || data.len() > CHUNK
             || !valid_hash(&chunk.sha256)
@@ -89,14 +142,10 @@ impl Store {
             || end > chunk.total_size
             || chunk.finish != (end == chunk.total_size)
         {
-            return Err(invalid);
+            return Err(invalid());
         }
         let base = self.root.parent().unwrap();
         if chunk.offset == 0 {
-            let mut builder = fs::DirBuilder::new();
-            #[cfg(unix)]
-            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-            builder.recursive(true).create(base).map_err(io_error)?;
             self.upload = Some(Transfer {
                 file: tempfile::tempfile_in(base).map_err(io_error)?,
                 hash: Sha256::new(),
@@ -106,11 +155,11 @@ impl Store {
                 id: chunk.id.clone(),
             });
         }
-        let upload = self.upload.as_mut().ok_or(invalid)?;
+        let upload = self.upload.as_mut().ok_or_else(invalid)?;
         if (upload.offset, upload.total, &upload.sha, &upload.id)
             != (chunk.offset, chunk.total_size, &chunk.sha256, &chunk.id)
         {
-            return Err(invalid);
+            return Err(invalid());
         }
         upload.file.write_all(&data).map_err(io_error)?;
         upload.hash.update(data);
@@ -122,11 +171,17 @@ impl Store {
         if done.file.metadata().map_err(io_error)?.len() != done.total
             || format!("{:x}", done.hash.finalize()) != done.sha
         {
-            return Err("ROOTFS_CHECKSUM_MISMATCH");
+            return Err(PutError::Protocol("ROOTFS_CHECKSUM_MISMATCH"));
         }
         done.file.rewind().map_err(io_error)?;
         let stage = tempfile::tempdir_in(base).map_err(io_error)?;
-        unpack(done.file, stage.path()).map_err(|_| "ROOTFS_EXTRACTION_FAILED")?;
+        unpack(done.file, stage.path()).map_err(|e| match e.kind() {
+            io::ErrorKind::PermissionDenied
+            | io::ErrorKind::ReadOnlyFilesystem
+            | io::ErrorKind::StorageFull
+            | io::ErrorKind::QuotaExceeded => io_error(e),
+            _ => PutError::Protocol("ROOTFS_EXTRACTION_FAILED"),
+        })?;
         File::create_new(stage.path().join(MARKER))
             .and_then(|mut f| f.write_all(done.sha.as_bytes()))
             .map_err(io_error)?;
