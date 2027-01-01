@@ -8,7 +8,7 @@
     <string name="hy_vivo_guide_battery_title">忽略电池优化</string>
     <string name="hy_vivo_guide_battery_desc">允许花雨智能体在长时工具循环和定时唤醒期间保持后台存活。</string>
     <string name="hy_vivo_guide_exact_alarm_title">允许精准闹钟</string>
-    <string name="hy_vivo_guide_exact_alarm_desc">用于通过 AlarmManager 精准触发 Cron 与一次性自动化任务。</string>
+    <string name="hy_vivo_guide_exact_alarm_desc">用于按时精准触发定时与一次性自动化任务。</string>
     <string name="hy_vivo_guide_autostart_title">允许自启动与后台高耗电</string>
     <string name="hy_vivo_guide_autostart_desc">在 Vivo OriginOS 中，请为花雨智能体开启“自启动”和“允许后台高耗电”。</string>
     <string name="hy_vivo_guide_lock_title">在最近任务中锁定</string>

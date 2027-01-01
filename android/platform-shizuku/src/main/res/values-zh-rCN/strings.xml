@@ -6,7 +6,7 @@
     <string name="hyzuku_state_discovering">正在发现无线调试服务…</string>
     <string name="hyzuku_state_pairing">正在配对…</string>
     <string name="hyzuku_state_verifying">正在验证 Shell 身份…</string>
-    <string name="hyzuku_state_paired">已配对 (uid=2000)</string>
+    <string name="hyzuku_state_paired">已配对（无线调试）</string>
     <string name="hyzuku_error_invalid_code">请输入有效的 6 位数字配对码。</string>
     <string name="hyzuku_error_protected_path">已永久阻止访问受保护的内部路径（主数据库、Keystore 或私密凭据）。</string>
     <string name="hyzuku_error_unavailable">当前无可用特权通道，请配对无线调试或启用设备管理员。</string>

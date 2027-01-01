@@ -6,7 +6,7 @@
     <string name="hyzuku_state_discovering">Discovering wireless debugging service…</string>
     <string name="hyzuku_state_pairing">Pairing…</string>
     <string name="hyzuku_state_verifying">Verifying shell identity…</string>
-    <string name="hyzuku_state_paired">Paired (uid=2000)</string>
+    <string name="hyzuku_state_paired">Paired (Wireless Debugging)</string>
     <string name="hyzuku_error_invalid_code">Enter a valid 6-digit numeric pairing code.</string>
     <string name="hyzuku_error_protected_path">Access to protected internal storage (database, Keystore, or secrets) is permanently blocked.</string>
     <string name="hyzuku_error_unavailable">No privilege mode is active. Pair Wireless Debugging or enable Device Owner.</string>

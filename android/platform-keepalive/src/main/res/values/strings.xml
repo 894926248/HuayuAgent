@@ -8,7 +8,7 @@
     <string name="hy_vivo_guide_battery_title">Ignore battery optimizations</string>
     <string name="hy_vivo_guide_battery_desc">Allow HuayuAgent to stay active during long tool loops and scheduled wakeups.</string>
     <string name="hy_vivo_guide_exact_alarm_title">Allow exact alarms</string>
-    <string name="hy_vivo_guide_exact_alarm_desc">Required for precise Cron and one-shot automation triggers via AlarmManager.</string>
+    <string name="hy_vivo_guide_exact_alarm_desc">Required for precise scheduled and one-shot automation triggers.</string>
     <string name="hy_vivo_guide_autostart_title">Allow autostart and background power</string>
     <string name="hy_vivo_guide_autostart_desc">On Vivo OriginOS, enable Autostart and High Background Power Usage for HuayuAgent.</string>
     <string name="hy_vivo_guide_lock_title">Lock in recents</string>
