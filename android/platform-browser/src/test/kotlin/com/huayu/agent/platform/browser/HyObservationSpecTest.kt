@@ -297,5 +297,55 @@ class HyObservationSpecTest {
         assertTrue(script.contains("crossOrigin"))
         assertTrue(script.contains("captcha_detected"))
         assertFalse(script.contains("document.cookie"))
+        assertTrue(script.contains("isProtectedSubtree"))
+        assertTrue(script.contains("safeText"))
+        assertTrue(script.contains("[data-hy-protected=\"true\"]"))
+        assertTrue(script.contains("!isProt && (isInter"))
+    }
+
+    @Test
+    fun sanitizeTreesScrubsProtectedNameMatchingValueAndSuppressesBannerLeaks() {
+        val leakedSecret = "SecretPass!42"
+        val dialogSecret = "DialogHiddenToken!99"
+        val trees = listOf(
+            HyAxTree(
+                frame = HyAxFrame(frameId = "main", url = "https://example.com/secure"),
+                nodes = listOf(
+                    HyAxNode("root", role = "RootWebArea", name = "Vault", childIds = listOf("pw", "dlg")),
+                    HyAxNode(
+                        nodeId = "pw",
+                        backendNodeId = "n1",
+                        role = "textbox",
+                        name = leakedSecret,
+                        value = leakedSecret,
+                        properties = listOf(HyAxProperty("protected", true)),
+                    ),
+                    HyAxNode(
+                        nodeId = "dlg",
+                        role = "dialog",
+                        childIds = listOf("dlg-safe", "dlg-prot"),
+                    ),
+                    HyAxNode("dlg-safe", role = "StaticText", name = "Security check"),
+                    HyAxNode(
+                        nodeId = "dlg-prot",
+                        role = "textbox",
+                        name = dialogSecret,
+                        value = dialogSecret,
+                        properties = listOf(HyAxProperty("protected", true)),
+                        childIds = listOf("dlg-prot-child"),
+                    ),
+                    HyAxNode("dlg-prot-child", role = "StaticText", name = dialogSecret),
+                ),
+            ),
+        )
+        val refs = StableRefRegistry()
+        for (mode in HyObservationMode.entries) {
+            val rendered = HyObservationRenderer.render(trees, refs, mode)
+            assertFalse("mode=$mode leaked pw secret", rendered.text.contains(leakedSecret))
+            assertFalse("mode=$mode leaked dialog secret", rendered.text.contains(dialogSecret))
+        }
+        val interactive = HyObservationRenderer.render(trees, refs, HyObservationMode.Interactive)
+        assertTrue(interactive.text.contains("Security check"))
+        assertTrue(interactive.text.contains("val=[REDACTED]"))
     }
 }

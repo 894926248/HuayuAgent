@@ -251,8 +251,9 @@ object HyCdpJsonRpc {
             val path = c.optString("path", "/")
             if (name.isBlank() ||
                 !HyBrowserCookiePool.isDomainAllowed(targetHost, domain) ||
-                name.any { it == '\r' || it == '\n' || it == ';' || it == '\u0000' } ||
-                path.any { it == '\r' || it == '\n' || it == ';' || it == '\u0000' }
+                name.any { it == '\r' || it == '\n' || it == ';' || it == '=' || it == '\u0000' } ||
+                path.any { it == '\r' || it == '\n' || it == ';' || it == '\u0000' } ||
+                domain.any { it == '\r' || it == '\n' || it == ';' || it == '\u0000' }
             ) {
                 skipped++
                 continue

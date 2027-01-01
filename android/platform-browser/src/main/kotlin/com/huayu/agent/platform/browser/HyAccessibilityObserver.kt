@@ -5,6 +5,57 @@ import android.view.accessibility.AccessibilityNodeInfo
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
+ * Minimal read-only adapter over Android [AccessibilityNodeInfo] allowing pure JVM unit testing
+ * of [HyAccessibilityObserver] protection and traversal invariants.
+ */
+internal interface HyAxSourceNode {
+    val packageName: CharSequence?
+    val viewIdResourceName: String?
+    val className: CharSequence?
+    val contentDescription: CharSequence?
+    val text: CharSequence?
+    val isPassword: Boolean
+    val isFocused: Boolean
+    val isEnabled: Boolean
+    val isCheckable: Boolean
+    val isChecked: Boolean
+    val isSelected: Boolean
+    val isEditable: Boolean
+    val isClickable: Boolean
+    val isVisibleToUser: Boolean
+    val childCount: Int
+    fun getChild(index: Int): HyAxSourceNode?
+    fun recycleQuietly()
+}
+
+private class AndroidAxSourceNode(
+    private val node: AccessibilityNodeInfo,
+) : HyAxSourceNode {
+    override val packageName: CharSequence? get() = node.packageName
+    override val viewIdResourceName: String? get() = node.viewIdResourceName
+    override val className: CharSequence? get() = node.className
+    override val contentDescription: CharSequence? get() = node.contentDescription
+    override val text: CharSequence? get() = node.text
+    override val isPassword: Boolean get() = node.isPassword
+    override val isFocused: Boolean get() = node.isFocused
+    override val isEnabled: Boolean get() = node.isEnabled
+    override val isCheckable: Boolean get() = node.isCheckable
+    override val isChecked: Boolean get() = node.isChecked
+    override val isSelected: Boolean get() = node.isSelected
+    override val isEditable: Boolean get() = node.isEditable
+    override val isClickable: Boolean get() = node.isClickable
+    override val isVisibleToUser: Boolean get() = node.isVisibleToUser
+    override val childCount: Int get() = node.childCount
+    override fun getChild(index: Int): HyAxSourceNode? = node.getChild(index)?.let(::AndroidAxSourceNode)
+    override fun recycleQuietly() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            @Suppress("DEPRECATION")
+            runCatching { node.recycle() }
+        }
+    }
+}
+
+/**
  * Tier 3 foreground-only accessibility tree fallback converting Android [AccessibilityNodeInfo]
  * into the exact same Orca `ROLE_ALIAS` observation format (`sanitizeTrees`, `protected` redaction,
  * `stableRefs`, and `maxNodes`/`maxChars` hard budgets).
@@ -22,6 +73,22 @@ class HyAccessibilityObserver(
      */
     fun observeForeground(
         root: AccessibilityNodeInfo?,
+        isForeground: Boolean,
+        windowLabel: String? = null,
+        mode: HyObservationMode = HyObservationMode.Interactive,
+        budget: HyObservationBudget = HyObservationBudget(),
+        recycleRoot: Boolean = false,
+    ): HyBrowserActionResult<HyObservationSnapshot> = observeNode(
+        root = root?.let(::AndroidAxSourceNode),
+        isForeground = isForeground,
+        windowLabel = windowLabel,
+        mode = mode,
+        budget = budget,
+        recycleRoot = recycleRoot,
+    )
+
+    internal fun observeNode(
+        root: HyAxSourceNode?,
         isForeground: Boolean,
         windowLabel: String? = null,
         mode: HyObservationMode = HyObservationMode.Interactive,
@@ -103,24 +170,29 @@ class HyAccessibilityObserver(
     }
 
     private fun walkNode(
-        node: AccessibilityNodeInfo,
+        node: HyAxSourceNode,
         nodes: MutableList<HyAxNode>,
         counter: AtomicInteger,
         maxWalkNodes: Int,
         ownsNode: Boolean,
     ): String? {
         if (nodes.size >= maxWalkNodes) {
-            if (ownsNode) recycleQuietly(node)
+            if (ownsNode) node.recycleQuietly()
             return null
         }
         try {
             val nodeId = "ax${counter.getAndIncrement()}"
             val viewId = node.viewIdResourceName?.takeIf { it.isNotBlank() }
             val backendKey = viewId ?: nodeId
-            val isPassword = node.isPassword
             val role = mapAndroidRole(node)
-            val labelText = (node.contentDescription ?: node.text)?.toString()
-            val cleanedName = HyObservationSpec.clean(labelText, 120).ifEmpty { null }
+            val isPassword = node.isPassword ||
+                (role == "textbox" && viewId != null && HyObservationSpec.isSensitiveFieldName(viewId.substringAfterLast('/')))
+            val cleanedName = if (isPassword) {
+                null
+            } else {
+                val labelText = (node.contentDescription ?: node.text)?.toString()
+                HyObservationSpec.clean(labelText, 120).ifEmpty { null }
+            }
             val props = ArrayList<HyAxProperty>(6)
 
             if (isPassword) {
@@ -162,11 +234,11 @@ class HyAccessibilityObserver(
             )
             return nodeId
         } finally {
-            if (ownsNode) recycleQuietly(node)
+            if (ownsNode) node.recycleQuietly()
         }
     }
 
-    private fun mapAndroidRole(node: AccessibilityNodeInfo): String {
+    private fun mapAndroidRole(node: HyAxSourceNode): String {
         val cls = node.className?.toString().orEmpty()
         return when {
             cls.endsWith("EditText") -> "textbox"
@@ -182,15 +254,8 @@ class HyAccessibilityObserver(
             node.isCheckable -> "checkbox"
             node.isClickable && node.isSelected -> "tab"
             node.isClickable -> "button"
-            !node.text.isNullOrBlank() -> "StaticText"
+            !node.isPassword && !node.text.isNullOrBlank() -> "StaticText"
             else -> "generic"
-        }
-    }
-
-    private fun recycleQuietly(node: AccessibilityNodeInfo) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            @Suppress("DEPRECATION")
-            runCatching { node.recycle() }
         }
     }
 }
