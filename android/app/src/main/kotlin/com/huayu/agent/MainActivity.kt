@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.LocaleList
@@ -21,17 +22,21 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -64,10 +69,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -156,6 +161,9 @@ private val PRIMARY_TABS: List<AppRoute> = listOf(
     AppRoute.Me,
 )
 
+// Matches DawnBottomNavBar Row height (DawnSurfaces.kt) excluding navigationBarsPadding.
+private val BOTTOM_NAV_CONTENT_HEIGHT = 58.dp
+
 /**
  * Single-Activity Compose shell for HuayuAgent aligned with DawnUI mobile patterns.
  * Places the Projects pill directly next to the menu button in the top-left corner of Chat.
@@ -174,42 +182,43 @@ class MainActivity : ComponentActivity() {
             }
 
             val view = LocalView.current
-            if (!view.isInEditMode) {
-                DisposableEffect(darkTheme) {
-                    val transparent = AndroidColor.TRANSPARENT
-                    enableEdgeToEdge(
-                        statusBarStyle = if (darkTheme) {
-                            SystemBarStyle.dark(transparent)
-                        } else {
-                            SystemBarStyle.light(transparent, transparent)
-                        },
-                        navigationBarStyle = if (darkTheme) {
-                            SystemBarStyle.dark(transparent)
-                        } else {
-                            SystemBarStyle.light(transparent, transparent)
-                        },
-                    )
-                    val applySystemBars = {
-                        WindowCompat.setDecorFitsSystemWindows(window, false)
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            window.isStatusBarContrastEnforced = false
-                            window.isNavigationBarContrastEnforced = false
-                        }
-                        val controller = WindowCompat.getInsetsController(window, window.decorView)
-                        controller.isAppearanceLightStatusBars = !darkTheme
-                        controller.isAppearanceLightNavigationBars = !darkTheme
-                    }
-                    applySystemBars()
-                    window.decorView.post { applySystemBars() }
-                    onDispose {}
-                }
-            }
-
             CompositionLocalProvider(
                 LocalContext provides localizedContext,
                 LocalConfiguration provides localizedContext.resources.configuration,
             ) {
                 DawnTheme(darkTheme = darkTheme) {
+                    val windowBgArgb = DawnPalette.bgCanvas().toArgb()
+                    if (!view.isInEditMode) {
+                        DisposableEffect(darkTheme, windowBgArgb) {
+                            val transparent = AndroidColor.TRANSPARENT
+                            enableEdgeToEdge(
+                                statusBarStyle = if (darkTheme) {
+                                    SystemBarStyle.dark(transparent)
+                                } else {
+                                    SystemBarStyle.light(transparent, transparent)
+                                },
+                                navigationBarStyle = if (darkTheme) {
+                                    SystemBarStyle.dark(transparent)
+                                } else {
+                                    SystemBarStyle.light(transparent, transparent)
+                                },
+                            )
+                            val applySystemBars = {
+                                WindowCompat.setDecorFitsSystemWindows(window, false)
+                                window.setBackgroundDrawable(ColorDrawable(windowBgArgb))
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                    window.isStatusBarContrastEnforced = false
+                                    window.isNavigationBarContrastEnforced = false
+                                }
+                                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                                controller.isAppearanceLightStatusBars = !darkTheme
+                                controller.isAppearanceLightNavigationBars = !darkTheme
+                            }
+                            applySystemBars()
+                            window.decorView.post { applySystemBars() }
+                            onDispose {}
+                        }
+                    }
                     HuayuAgentShell(
                         app = app,
                         hostActivity = this,
@@ -365,8 +374,6 @@ private fun HuayuAgentShell(
         return
     }
 
-    val imeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val showBottomBar = currentRoute.isPrimaryTab && !imeOpen
     val navItems = PRIMARY_TABS.map { tab ->
         DawnNavItem(
             key = tab.key,
@@ -486,75 +493,89 @@ private fun HuayuAgentShell(
                 )
             }
 
-            // Main content slot
+            val bottomReservedInsets = if (currentRoute.isPrimaryTab) {
+                WindowInsets.ime.union(
+                    WindowInsets(bottom = BOTTOM_NAV_CONTENT_HEIGHT).add(WindowInsets.navigationBars),
+                )
+            } else {
+                WindowInsets.ime.union(WindowInsets.navigationBars)
+            }
+
+            // Bottom bar stays mounted underneath; content tracks insets in layout phase
+            // and consumes ime/navigationBars so IME dismissal reveals the bar with zero pop-in.
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth()
-                    .imePadding()
-                    .then(if (!showBottomBar) Modifier.navigationBarsPadding() else Modifier),
+                    .fillMaxWidth(),
             ) {
-                when (currentRoute) {
-                    AppRoute.Chat -> key(chatSessionNonce) {
-                        ChatWorkbenchScreen(
+                if (currentRoute.isPrimaryTab) {
+                    DawnBottomNavBar(
+                        items = navItems,
+                        selectedKey = currentRoute.key,
+                        onSelect = { key ->
+                            PRIMARY_TABS.firstOrNull { it.key == key }?.let(::navigateTo)
+                        },
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(bottomReservedInsets),
+                ) {
+                    when (currentRoute) {
+                        AppRoute.Chat -> key(chatSessionNonce) {
+                            ChatWorkbenchScreen(
+                                rpcClient = app.rpcClient,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+
+                        AppRoute.Projects -> ItemsWorkspaceScreen(
+                            rpcClient = app.rpcClient,
+                            activeProjectId = activeProjectId,
+                            onSelectProject = { activeProjectId = it },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+
+                        AppRoute.Workers -> WorkersScreen(
                             rpcClient = app.rpcClient,
                             modifier = Modifier.fillMaxSize(),
                         )
+
+                        AppRoute.Automations -> AutomationsScreen(
+                            rpcClient = app.rpcClient,
+                            createRequestNonce = automationCreateNonce,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+
+                        AppRoute.Artifacts -> ArtifactsScreen(
+                            rpcClient = app.rpcClient,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+
+                        AppRoute.Me -> SettingsScreen(
+                            selectedLanguage = languageChoice,
+                            onSelectLanguage = onSelectLanguage,
+                            hyzukuEngine = app.hyzukuEngine,
+                            vivoKeepAliveGuide = app.vivoKeepAliveGuide,
+                            cliInstaller = app.cliInstaller,
+                            onOpenBrowser = { showingBrowser = true },
+                            mirrorSource = mirrorSource,
+                            onMirrorSourceChange = { mirrorSource = it },
+                            customMirrorUrl = customMirrorUrl,
+                            onCustomMirrorUrlChange = { customMirrorUrl = it },
+                            hyRuntimeInstalled = hyRuntimeInstalled,
+                            onOpenHyRuntimeSheet = { showHyRuntimeSheet = true },
+                            onReopenOnboarding = { onboardingDismissed = false },
+                            hostActivity = hostActivity,
+                            darkTheme = darkTheme,
+                            onToggleTheme = onToggleTheme,
+                            modifier = Modifier.fillMaxSize(),
+                        )
                     }
-
-                    AppRoute.Projects -> ItemsWorkspaceScreen(
-                        rpcClient = app.rpcClient,
-                        activeProjectId = activeProjectId,
-                        onSelectProject = { activeProjectId = it },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-
-                    AppRoute.Workers -> WorkersScreen(
-                        rpcClient = app.rpcClient,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-
-                    AppRoute.Automations -> AutomationsScreen(
-                        rpcClient = app.rpcClient,
-                        createRequestNonce = automationCreateNonce,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-
-                    AppRoute.Artifacts -> ArtifactsScreen(
-                        rpcClient = app.rpcClient,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-
-                    AppRoute.Me -> SettingsScreen(
-                        selectedLanguage = languageChoice,
-                        onSelectLanguage = onSelectLanguage,
-                        hyzukuEngine = app.hyzukuEngine,
-                        vivoKeepAliveGuide = app.vivoKeepAliveGuide,
-                        cliInstaller = app.cliInstaller,
-                        onOpenBrowser = { showingBrowser = true },
-                        mirrorSource = mirrorSource,
-                        onMirrorSourceChange = { mirrorSource = it },
-                        customMirrorUrl = customMirrorUrl,
-                        onCustomMirrorUrlChange = { customMirrorUrl = it },
-                        hyRuntimeInstalled = hyRuntimeInstalled,
-                        onOpenHyRuntimeSheet = { showHyRuntimeSheet = true },
-                        onReopenOnboarding = { onboardingDismissed = false },
-                        hostActivity = hostActivity,
-                        darkTheme = darkTheme,
-                        onToggleTheme = onToggleTheme,
-                        modifier = Modifier.fillMaxSize(),
-                    )
                 }
-            }
-
-            if (showBottomBar) {
-                DawnBottomNavBar(
-                    items = navItems,
-                    selectedKey = currentRoute.key,
-                    onSelect = { key ->
-                        PRIMARY_TABS.firstOrNull { it.key == key }?.let(::navigateTo)
-                    },
-                )
             }
         }
     }
