@@ -158,6 +158,8 @@
     <string name="app_cli_missing_runtime_hyvm_image_not_extracted">HyRuntime image package is downloaded but not extracted yet. Open HyRuntime Setup to complete extraction.</string>
     <string name="app_cli_missing_runtime_hyvm_permission_required">Virtualization permission (MANAGE_VIRTUAL_MACHINE) is required before starting HyVm.</string>
     <string name="app_cli_missing_runtime_hyvm_avf_unavailable">Android Virtualization Framework (AVF / pKVM) is unavailable on this device. Enable HyExtBridge as an alternative Linux backend.</string>
+    <string name="app_cli_missing_runtime_hyvm_bridge_unavailable">AVF and permissions are ready on this device, but the VM command bridge is not yet connected.</string>
+    <string name="app_cli_missing_runtime_hyvm_kernel_missing">The bundled Alpine rootfs is ready, but a bootable AVF Linux kernel image is missing.</string>
     <string name="app_cli_missing_runtime_hyvm_runtime_not_attached">HyVm runtime is not attached yet. Complete HyRuntime setup or enable HyExtBridge.</string>
     <string name="app_cli_missing_runtime_hyvm_sdk_too_old">HyVm requires Android 14 (API 34) or later. Use HyExtBridge on older Android versions.</string>
     <string name="app_cli_missing_runtime_hyvm_insufficient_storage">Not enough free internal storage to initialize HyVm. Free up space and try again.</string>

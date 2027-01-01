@@ -1678,6 +1678,8 @@ private fun findHyVmMissingRuntimeStringResOrNull(rawMessage: String?): Int? {
         upper.contains("HYVM_PERMISSION_REQUIRED") -> R.string.app_cli_missing_runtime_hyvm_permission_required
         upper.contains("HYVM_AVF_UNAVAILABLE") ||
             upper.contains("HYVM_AVF_NOT_SUPPORTED") -> R.string.app_cli_missing_runtime_hyvm_avf_unavailable
+        upper.contains("HYVM_BRIDGE_UNAVAILABLE") -> R.string.app_cli_missing_runtime_hyvm_bridge_unavailable
+        upper.contains("HYVM_KERNEL_MISSING") -> R.string.app_cli_missing_runtime_hyvm_kernel_missing
         upper.contains("HYVM_RUNTIME_NOT_ATTACHED") -> R.string.app_cli_missing_runtime_hyvm_runtime_not_attached
         upper.contains("HYVM_SDK_TOO_OLD") -> R.string.app_cli_missing_runtime_hyvm_sdk_too_old
         upper.contains("HYVM_INSUFFICIENT_STORAGE") -> R.string.app_cli_missing_runtime_hyvm_insufficient_storage

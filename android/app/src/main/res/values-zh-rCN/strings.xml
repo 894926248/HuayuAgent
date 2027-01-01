@@ -158,6 +158,8 @@
     <string name="app_cli_missing_runtime_hyvm_image_not_extracted">HyRuntime 镜像包尚未解压。请打开 HyRuntime 管理界面完成解压初始化。</string>
     <string name="app_cli_missing_runtime_hyvm_permission_required">启动 HyVm 需要虚拟化权限（MANAGE_VIRTUAL_MACHINE），请先授予权限。</string>
     <string name="app_cli_missing_runtime_hyvm_avf_unavailable">当前设备不支持或未启用 AVF / pKVM 虚拟化。可改用 HyExtBridge 作为替代 Linux 后端。</string>
+    <string name="app_cli_missing_runtime_hyvm_bridge_unavailable">本机已具备 AVF 与权限，但虚拟机命令桥接通道暂未就绪，暂无法直接执行。</string>
+    <string name="app_cli_missing_runtime_hyvm_kernel_missing">内置 Alpine rootfs 已就绪，但缺少可启动的 AVF Linux 内核镜像，无法拉起虚拟机执行安装。</string>
     <string name="app_cli_missing_runtime_hyvm_runtime_not_attached">HyVm 运行时尚未挂载就绪。请先完成 HyRuntime 初始化或启用 HyExtBridge。</string>
     <string name="app_cli_missing_runtime_hyvm_sdk_too_old">HyVm 需要 Android 14（API 34）及以上系统，旧版本请改用 HyExtBridge。</string>
     <string name="app_cli_missing_runtime_hyvm_insufficient_storage">设备可用存储空间不足，无法初始化 HyVm。请清理空间后重试。</string>
