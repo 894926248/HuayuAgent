@@ -44,4 +44,15 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20180813")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")
+
+    // Align unit-test classpath with the cached androidx.activity artifacts used by :app.
+    constraints {
+        testImplementation("androidx.activity:activity:1.10.1")
+        testImplementation("androidx.activity:activity-ktx:1.10.1")
+        testImplementation("androidx.activity:activity-compose:1.10.1")
+    }
 }

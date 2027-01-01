@@ -5,7 +5,10 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -30,7 +33,10 @@ class HyBrowserJsBridge(
     private val dispatchScope: CoroutineScope,
     private val onNeedsYouDetected: (tabId: String, url: String, title: String, reason: HyNeedsYouReason, indicator: String) -> Unit,
     private val onAsyncResult: ((requestId: String, method: String, responseJson: String) -> Unit)? = null,
+    private val allowEvalJs: Boolean = false,
 ) {
+    private val inFlightJobs = ConcurrentHashMap<String, Job>()
+
     fun currentToken(): String = bridgeToken
 
     fun rotateToken(): String {
@@ -39,6 +45,20 @@ class HyBrowserJsBridge(
         return next
     }
 
+    fun cancelPending(requestId: String): Boolean {
+        val job = inFlightJobs.remove(requestId) ?: return false
+        job.cancel()
+        return true
+    }
+
+    fun cancelAll() {
+        val jobs = inFlightJobs.values.toList()
+        inFlightJobs.clear()
+        jobs.forEach { it.cancel() }
+    }
+
+    fun pendingCount(): Int = inFlightJobs.size
+
     private fun verifyToken(candidate: String?): Boolean {
         if (candidate.isNullOrEmpty()) return false
         val expectedBytes = bridgeToken.toByteArray(StandardCharsets.UTF_8)
@@ -46,11 +66,14 @@ class HyBrowserJsBridge(
         return MessageDigest.isEqual(expectedBytes, actualBytes)
     }
 
-    private fun deniedJson(): String = JSONObject()
+    private fun errorJson(code: String, detail: String): String = JSONObject()
         .put("ok", false)
-        .put("code", "PERMISSION_DENIED")
-        .put("detail", "Invalid bridge token")
+        .put("code", code)
+        .put("detail", HyBrowserErrors.sanitizeMessage(detail))
         .toString()
+
+    private fun deniedJson(detail: String = "Invalid bridge token"): String =
+        errorJson("PERMISSION_DENIED", detail)
 
     private fun acceptedJson(requestId: String, method: String): String = JSONObject()
         .put("ok", true)
@@ -62,27 +85,44 @@ class HyBrowserJsBridge(
 
     private fun enqueueCommand(token: String?, method: String, paramsJson: String?): String {
         if (!verifyToken(token)) return deniedJson()
-        val requestId = "hyjs_${generateToken().take(12)}"
-        val safeParams = paramsJson?.takeIf { it.isNotBlank() } ?: "{}"
-        dispatchScope.launch {
-            val responseJson = HyBrowserJsonCodec.dispatchRaw(
-                port = portProvider(),
-                method = method,
-                paramsJson = safeParams,
-                defaultTabId = tabId,
-            )
-            onAsyncResult?.invoke(requestId, method, responseJson)
+        if (method !in ALLOWED_METHODS) return errorJson("NOT_FOUND", "Unknown browser method")
+        if (method == "eval_js" && !allowEvalJs) {
+            return deniedJson("eval_js is disabled by default bridge policy")
         }
+        val safeParams = paramsJson?.takeIf { it.isNotBlank() } ?: "{}"
+        if (safeParams.length > MAX_PARAMS_CHARS) {
+            return errorJson("INVALID_ARGUMENT", "Params payload exceeds max size")
+        }
+        val requestId = "hyjs_${generateToken().take(12)}"
+        val job = dispatchScope.launch {
+            try {
+                val responseJson = HyBrowserJsonCodec.dispatchRaw(
+                    port = portProvider(),
+                    method = method,
+                    paramsJson = safeParams,
+                    defaultTabId = tabId,
+                    allowEvalJs = allowEvalJs,
+                )
+                onAsyncResult?.invoke(requestId, method, responseJson)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                val safeMsg = HyBrowserErrors.sanitizeMessage(t.message ?: "Bridge dispatch failed")
+                onAsyncResult?.invoke(requestId, method, errorJson("INTERNAL_ERROR", safeMsg))
+            } finally {
+                inFlightJobs.remove(requestId)
+            }
+        }
+        inFlightJobs[requestId] = job
         return acceptedJson(requestId, method)
     }
 
     @JavascriptInterface
     fun reportNeedsYou(token: String?, payloadJson: String?): Boolean {
         if (!verifyToken(token) || payloadJson.isNullOrBlank()) return false
+        if (payloadJson.length > MAX_PARAMS_CHARS) return false
         val obj = runCatching { JSONObject(payloadJson) }.getOrNull() ?: return false
-        val reason = HyNeedsYouReason.entries.firstOrNull {
-            it.wireName == obj.optString("reason")
-        } ?: return false
+        val reason = HyNeedsYouReason.fromWireName(obj.optString("reason")) ?: return false
         val url = HyObservationSpec.clean(obj.optString("url"), 300)
         val title = HyObservationSpec.clean(obj.optString("title"), 160)
         val indicator = HyObservationSpec.clean(obj.optString("indicator"), 80)
@@ -127,6 +167,13 @@ class HyBrowserJsBridge(
     fun extract_article(token: String?, paramsJson: String?): String = enqueueCommand(token, "extract_article", paramsJson)
 
     companion object {
+        const val MAX_PARAMS_CHARS: Int = 64_000
+        const val MAX_TYPE_TEXT_CHARS: Int = 16_000
+        const val MAX_KEY_NAME_CHARS: Int = 32
+        private val ALLOWED_METHODS: Set<String> = setOf(
+            "open", "tabs", "snapshot", "click", "type", "press",
+            "select", "scroll", "wait_for", "eval_js", "screenshot", "extract_article",
+        )
         private val random = SecureRandom()
 
         fun generateToken(): String {
@@ -146,7 +193,16 @@ internal object HyBrowserJsonCodec {
         method: String,
         paramsJson: String,
         defaultTabId: String? = null,
+        allowEvalJs: Boolean = false,
     ): String {
+        if (paramsJson.length > HyBrowserJsBridge.MAX_PARAMS_CHARS) {
+            return encodeResult(
+                HyBrowserActionResult.failure<Unit>(
+                    backend = port.backendKind,
+                    problem = HyBrowserErrors.invalidArgument("Params payload exceeds max size"),
+                ),
+            )
+        }
         val params = runCatching { JSONObject(paramsJson.ifBlank { "{}" }) }.getOrNull()
             ?: return encodeResult(
                 HyBrowserActionResult.failure<Unit>(
@@ -216,6 +272,11 @@ internal object HyBrowserJsonCodec {
                         .put("nodeCount", snap.nodeCount)
                         .put("truncated", snap.truncated)
                         .put("needsYouReason", snap.needsYouReason?.wireName ?: JSONObject.NULL)
+                        .put("needsYouIndicator", snap.needsYouIndicator ?: JSONObject.NULL)
+                        .put(
+                            "challengeFlags",
+                            JSONArray().apply { snap.challengeFlags.forEach { put(it.wireName) } },
+                        )
                         .put(
                             "refs",
                             JSONObject().apply {
@@ -246,29 +307,51 @@ internal object HyBrowserJsonCodec {
                 ),
             ) { it }
 
-            "type" -> encodeResult(
-                port.type(
-                    HyBrowserCommand.Type(
-                        tabId = tabId,
-                        ref = params.optString("ref").ifBlank { null },
-                        selector = params.optString("selector").ifBlank { null },
-                        text = params.optString("text"),
-                        clearFirst = params.optBoolean("clearFirst", true),
-                        submit = params.optBoolean("submit", false),
+            "type" -> {
+                val text = params.optString("text")
+                if (text.length > HyBrowserJsBridge.MAX_TYPE_TEXT_CHARS) {
+                    return encodeResult(
+                        HyBrowserActionResult.failure<Unit>(
+                            backend = port.backendKind,
+                            problem = HyBrowserErrors.invalidArgument("type text exceeds max length"),
+                        ),
+                    )
+                }
+                encodeResult(
+                    port.type(
+                        HyBrowserCommand.Type(
+                            tabId = tabId,
+                            ref = params.optString("ref").ifBlank { null },
+                            selector = params.optString("selector").ifBlank { null },
+                            text = text,
+                            clearFirst = params.optBoolean("clearFirst", true),
+                            submit = params.optBoolean("submit", false),
+                        ),
                     ),
-                ),
-            ) { it }
+                ) { it }
+            }
 
-            "press" -> encodeResult(
-                port.press(
-                    HyBrowserCommand.Press(
-                        tabId = tabId,
-                        key = params.optString("key", "Enter"),
-                        ref = params.optString("ref").ifBlank { null },
-                        selector = params.optString("selector").ifBlank { null },
+            "press" -> {
+                val key = params.optString("key", "Enter").trim()
+                if (key.isEmpty() || key.length > HyBrowserJsBridge.MAX_KEY_NAME_CHARS) {
+                    return encodeResult(
+                        HyBrowserActionResult.failure<Unit>(
+                            backend = port.backendKind,
+                            problem = HyBrowserErrors.invalidArgument("Invalid key name"),
+                        ),
+                    )
+                }
+                encodeResult(
+                    port.press(
+                        HyBrowserCommand.Press(
+                            tabId = tabId,
+                            key = key,
+                            ref = params.optString("ref").ifBlank { null },
+                            selector = params.optString("selector").ifBlank { null },
+                        ),
                     ),
-                ),
-            ) { it }
+                ) { it }
+            }
 
             "select" -> encodeResult(
                 port.select(
@@ -313,15 +396,28 @@ internal object HyBrowserJsonCodec {
                 ),
             ) { it }
 
-            "eval_js" -> encodeResult(
-                port.evalJs(
-                    HyBrowserCommand.EvalJs(
-                        tabId = tabId,
-                        script = params.optString("script"),
-                        maxResultChars = params.optInt("maxResultChars", 16_000),
+            "eval_js" -> {
+                val script = params.optString("script")
+                val denied = HyEvalJsPolicy.validate(script, allowEvalJs)
+                if (denied != null) {
+                    return encodeResult(
+                        HyBrowserActionResult.failure<Unit>(
+                            backend = port.backendKind,
+                            problem = denied,
+                        ),
+                    )
+                }
+                encodeResult(
+                    port.evalJs(
+                        HyBrowserCommand.EvalJs(
+                            tabId = tabId,
+                            script = script,
+                            maxResultChars = params.optInt("maxResultChars", 16_000)
+                                .coerceIn(HyEvalJsPolicy.MIN_RESULT_CHARS, HyEvalJsPolicy.MAX_RESULT_CHARS),
+                        ),
                     ),
-                ),
-            ) { it }
+                ) { it }
+            }
 
             "screenshot" -> encodeResult(
                 port.screenshot(

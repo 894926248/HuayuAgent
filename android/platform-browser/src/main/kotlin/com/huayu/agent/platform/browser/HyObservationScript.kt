@@ -46,29 +46,57 @@ object HyObservationScript {
             tab:'tab', treeitem:'tree'
           };
 
+          var MAX_FRAME_DEPTH = 3;
+          var MAX_ID_CACHE = 4000;
+          var SENSITIVE_AUTOCOMPLETE = ['password', 'new-password', 'current-password', 'one-time-code', 'cc-number', 'cc-csc', 'cc-exp'];
+          var SENSITIVE_NAME_RE = /(?:^|[_\-.\s])(password|passwd|passcode|otp|totp|2fa|mfa|cvv|cvc|secret|api[_-]?key|access[_-]?token)(?:$|[_\-.\s])/i;
+
           function clean(val, maxLen) {
             var limit = maxLen || 120;
             var s = String(val == null ? '' : val).replace(/\s+/g, ' ').trim();
             return s.length > limit ? s.slice(0, limit - 1) + '…' : s;
           }
 
-          function isVisible(el) {
+          function stripUrlQuery(raw) {
+            if (!raw) return '';
+            try {
+              var u = new URL(raw, location.href);
+              return u.origin + u.pathname;
+            } catch (_) {
+              return String(raw).split('?')[0].split('#')[0].slice(0, 140);
+            }
+          }
+
+          function isVisible(el, win) {
             if (!el || el.nodeType !== 1) return false;
             if (el.hidden || el.getAttribute('aria-hidden') === 'true') return false;
-            var style = window.getComputedStyle(el);
-            if (!style || style.display === 'none' || style.visibility === 'hidden') return false;
-            var rect = el.getBoundingClientRect();
+            var style = null;
+            try {
+              var w = win || window;
+              style = w && w.getComputedStyle ? w.getComputedStyle(el) : null;
+            } catch (_) { style = null; }
+            if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
+            var rect = null;
+            try { rect = el.getBoundingClientRect(); } catch (_) { rect = null; }
+            if (!rect) return true;
             return rect.width > 0 || rect.height > 0 || el.tagName === 'BODY' || el.tagName === 'HTML';
           }
 
           function isProtectedInput(el) {
             if (!el || el.nodeType !== 1) return false;
+            if (el.getAttribute('data-hy-protected') === 'true') return true;
             var tag = (el.tagName || '').toLowerCase();
-            if (tag !== 'input') return false;
+            if (tag !== 'input' && tag !== 'textarea') return false;
             var type = (el.getAttribute('type') || '').toLowerCase();
             if (type === 'password') return true;
             var ac = (el.getAttribute('autocomplete') || '').toLowerCase();
-            return ac.indexOf('password') !== -1 || ac === 'one-time-code';
+            if (ac) {
+              for (var i = 0; i < SENSITIVE_AUTOCOMPLETE.length; i++) {
+                if (ac.indexOf(SENSITIVE_AUTOCOMPLETE[i]) !== -1) return true;
+              }
+            }
+            var fieldName = (el.getAttribute('name') || '') + ' ' + (el.getAttribute('id') || '');
+            return !!(fieldName && SENSITIVE_NAME_RE.test(fieldName));
           }
 
           function inferRole(el) {
@@ -132,10 +160,15 @@ object HyObservationScript {
           function ensureBackendId(el) {
             var existing = NODE_TO_ID.get(el);
             if (existing) return existing;
+            if (ID_TO_NODE.size > MAX_ID_CACHE) {
+              ID_TO_NODE.forEach(function(node, key) {
+                if (!node || !node.isConnected) ID_TO_NODE.delete(key);
+              });
+            }
             var id = 'n' + (NEXT_ID++);
             NODE_TO_ID.set(el, id);
             ID_TO_NODE.set(id, el);
-            el.setAttribute('data-hy-node', id);
+            try { el.setAttribute('data-hy-node', id); } catch (_) {}
             return id;
           }
 
@@ -153,12 +186,22 @@ object HyObservationScript {
           function detectHumanGate() {
             var url = (location.href || '').toLowerCase();
             var text = clean((document.body && document.body.innerText) || '', 4000).toLowerCase();
+            var flags = [];
+            var primary = null;
+
+            function record(reason, indicator) {
+              if (flags.indexOf(reason) === -1) flags.push(reason);
+              if (!primary) primary = { reason: reason, indicator: indicator };
+            }
 
             // 1. Human verification / anti-bot / CAPTCHA (strictly read-only detection)
             var challengeSelectors = [
               'iframe[src*="recaptcha"]',
               'iframe[src*="hcaptcha"]',
               'iframe[src*="challenges.cloudflare.com"]',
+              'iframe[src*="arkoselabs"]',
+              'iframe[src*="funcaptcha"]',
+              'iframe[src*="geetest"]',
               '.cf-turnstile',
               '.g-recaptcha',
               '.h-captcha',
@@ -166,9 +209,12 @@ object HyObservationScript {
               'altcha-widget'
             ];
             for (var i = 0; i < challengeSelectors.length; i++) {
-              if (document.querySelector(challengeSelectors[i])) {
-                return { reason: 'human_verification_required', indicator: challengeSelectors[i] };
-              }
+              try {
+                if (document.querySelector(challengeSelectors[i])) {
+                  record('captcha_detected', challengeSelectors[i]);
+                  break;
+                }
+              } catch (_) {}
             }
             var challengePhrases = [
               'verify you are human',
@@ -182,28 +228,36 @@ object HyObservationScript {
             ];
             for (var j = 0; j < challengePhrases.length; j++) {
               if (text.indexOf(challengePhrases[j]) !== -1) {
-                return { reason: 'human_verification_required', indicator: challengePhrases[j] };
+                record('human_verification_required', challengePhrases[j]);
+                break;
               }
             }
 
             // 2. 2FA / OTP verification
-            var otpInput = document.querySelector('input[autocomplete="one-time-code"], input[name*="otp" i], input[name*="totp" i], input[name*="2fa" i]');
-            if (otpInput && isVisible(otpInput)) {
-              return { reason: 'two_factor_required', indicator: 'otp_input' };
-            }
+            try {
+              var otpInput = document.querySelector('input[autocomplete="one-time-code"], input[name*="otp" i], input[name*="totp" i], input[name*="2fa" i]');
+              if (otpInput && isVisible(otpInput, window)) {
+                record('two_factor_required', 'otp_input');
+              }
+            } catch (_) {}
             var twoFaPhrases = ['two-factor', '2-step verification', 'verification code', 'authenticator app', '双重验证', '验证码'];
             for (var k = 0; k < twoFaPhrases.length; k++) {
               if (text.indexOf(twoFaPhrases[k]) !== -1 && (url.indexOf('verify') !== -1 || url.indexOf('challenge') !== -1 || url.indexOf('2fa') !== -1 || url.indexOf('mfa') !== -1)) {
-                return { reason: 'two_factor_required', indicator: twoFaPhrases[k] };
+                record('two_factor_required', twoFaPhrases[k]);
+                break;
               }
             }
 
             // 3. Login form detection
-            var pwd = document.querySelector('input[type="password"]');
-            if (pwd && isVisible(pwd)) {
-              return { reason: 'login_required', indicator: 'password_input' };
-            }
-            return null;
+            try {
+              var pwd = document.querySelector('input[type="password"]');
+              if (pwd && isVisible(pwd, window)) {
+                record('login_required', 'password_input');
+              }
+            } catch (_) {}
+
+            if (!primary) return null;
+            return { reason: primary.reason, indicator: primary.indicator, flags: flags };
           }
 
           function collectTree(selector, maxNodes) {
@@ -211,98 +265,154 @@ object HyObservationScript {
             if (selector) {
               try { rootEl = document.querySelector(selector) || document.body; } catch (_) {}
             }
-            var nodes = [];
             var nodeCap = Math.max(10, Math.min(2000, Number(maxNodes) || 150)) * 6;
-            var rootId = 'root';
+            var totalNodes = 0;
+            var hitCap = false;
+            var frameSeq = 1;
+            var seenDocs = typeof WeakSet !== 'undefined' ? new WeakSet() : null;
+            var trees = [];
 
-            function walk(el, parentList) {
-              if (!el || nodes.length >= nodeCap) return;
-              if (el.nodeType === 3) {
-                var txt = clean(el.nodeValue, 600);
-                if (txt) {
-                  var tid = 't' + (NEXT_ID++);
-                  nodes.push({ nodeId: tid, role: 'StaticText', name: txt, ignored: false, properties: [], childIds: [] });
-                  parentList.push(tid);
+            function collectFrame(doc, win, frameRoot, frameId, frameUrl, depth) {
+              if (!doc || !frameRoot || depth > MAX_FRAME_DEPTH || hitCap) return;
+              if (seenDocs) {
+                if (seenDocs.has(doc)) return;
+                seenDocs.add(doc);
+              }
+              var nodes = [];
+              var rootId = frameId + ':root';
+
+              function walk(el, parentList) {
+                if (!el) return;
+                if (totalNodes >= nodeCap) {
+                  hitCap = true;
+                  return;
                 }
-                return;
-              }
-              if (el.nodeType !== 1 || !isVisible(el)) return;
-              var tag = el.tagName.toLowerCase();
-              if (tag === 'script' || tag === 'style' || tag === 'noscript' || tag === 'svg') return;
-
-              var role = inferRole(el);
-              if (role === 'none') return;
-              var isProt = isProtectedInput(el);
-              var isInter = INTERACTIVE_ROLES.has(role);
-              var bid = ensureBackendId(el);
-              var props = [];
-              if (isProt) props.push({ name: 'protected', value: { value: true } });
-              if (document.activeElement === el) props.push({ name: 'focused', value: { value: true } });
-              if (el.disabled) props.push({ name: 'disabled', value: { value: true } });
-              if (el.required) props.push({ name: 'required', value: { value: true } });
-              if (tag === 'input' && (el.type === 'checkbox' || el.type === 'radio')) {
-                props.push({ name: 'checked', value: { value: !!el.checked } });
-              }
-              if (el.getAttribute('aria-expanded') != null) {
-                props.push({ name: 'expanded', value: { value: el.getAttribute('aria-expanded') } });
-              }
-              if (el.getAttribute('aria-selected') != null || el.selected === true) {
-                props.push({ name: 'selected', value: { value: el.selected === true || el.getAttribute('aria-selected') === 'true' } });
-              }
-              if (role === 'heading') {
-                var hLevel = parseInt((tag.replace('h', '') || el.getAttribute('aria-level') || '2'), 10);
-                if (!isNaN(hLevel)) props.push({ name: 'level', value: { value: hLevel } });
-              }
-
-              var val = undefined;
-              if (!isProt && (tag === 'input' || tag === 'textarea' || tag === 'select')) {
-                val = clean(el.value, 64);
-              }
-              var name = (isInter || role === 'heading' || role === 'dialog' || role === 'alert' || role === 'status')
-                ? accessibleName(el)
-                : '';
-
-              var childIds = [];
-              if (!isProt && !isInter) {
-                for (var c = 0; c < el.childNodes.length; c++) {
-                  walk(el.childNodes[c], childIds);
-                  if (nodes.length >= nodeCap) break;
+                if (el.nodeType === 3) {
+                  var txt = clean(el.nodeValue, 600);
+                  if (txt) {
+                    var tid = 't' + (NEXT_ID++);
+                    nodes.push({ nodeId: tid, role: 'StaticText', name: txt, ignored: false, properties: [], childIds: [] });
+                    parentList.push(tid);
+                    totalNodes++;
+                  }
+                  return;
                 }
+                if (el.nodeType !== 1 || !isVisible(el, win)) return;
+                var tag = (el.tagName || '').toLowerCase();
+                if (tag === 'script' || tag === 'style' || tag === 'noscript' || tag === 'svg') return;
+
+                if (tag === 'iframe') {
+                  var childFrameId = 'iframe-' + (frameSeq++);
+                  var rawSrc = el.getAttribute('src') || '';
+                  var safeSrc = stripUrlQuery(rawSrc);
+                  var iframeDoc = null;
+                  var iframeWin = null;
+                  try {
+                    iframeWin = el.contentWindow;
+                    iframeDoc = el.contentDocument || (iframeWin && iframeWin.document);
+                  } catch (_) {
+                    iframeDoc = null;
+                    iframeWin = null;
+                  }
+                  if (iframeDoc && iframeDoc.body && depth < MAX_FRAME_DEPTH) {
+                    collectFrame(iframeDoc, iframeWin, iframeDoc.body, childFrameId, safeSrc || childFrameId, depth + 1);
+                  } else {
+                    var mid = ensureBackendId(el);
+                    nodes.push({
+                      nodeId: mid,
+                      backendDOMNodeId: mid,
+                      role: 'Iframe',
+                      name: clean(el.getAttribute('title') || safeSrc || 'cross-origin frame', 100),
+                      ignored: false,
+                      properties: [{ name: 'crossOrigin', value: { value: true } }],
+                      childIds: []
+                    });
+                    parentList.push(mid);
+                    totalNodes++;
+                  }
+                  return;
+                }
+
+                var role = inferRole(el);
+                if (role === 'none') return;
+                var isProt = isProtectedInput(el);
+                var isInter = INTERACTIVE_ROLES.has(role);
+                var bid = ensureBackendId(el);
+                var props = [];
+                if (isProt) props.push({ name: 'protected', value: { value: true } });
+                if (doc.activeElement === el) props.push({ name: 'focused', value: { value: true } });
+                if (el.disabled) props.push({ name: 'disabled', value: { value: true } });
+                if (el.required) props.push({ name: 'required', value: { value: true } });
+                var acAttr = el.getAttribute('autocomplete');
+                if (acAttr) props.push({ name: 'autocomplete', value: { value: clean(acAttr, 48) } });
+                var nameAttr = el.getAttribute('name');
+                if (nameAttr && isProt) props.push({ name: 'name', value: { value: clean(nameAttr, 48) } });
+                if (tag === 'input' && (el.type === 'checkbox' || el.type === 'radio')) {
+                  props.push({ name: 'checked', value: { value: !!el.checked } });
+                }
+                if (el.getAttribute('aria-expanded') != null) {
+                  props.push({ name: 'expanded', value: { value: el.getAttribute('aria-expanded') } });
+                }
+                if (el.getAttribute('aria-selected') != null || el.selected === true) {
+                  props.push({ name: 'selected', value: { value: el.selected === true || el.getAttribute('aria-selected') === 'true' } });
+                }
+                if (role === 'heading') {
+                  var hLevel = parseInt((tag.replace('h', '') || el.getAttribute('aria-level') || '2'), 10);
+                  if (!isNaN(hLevel)) props.push({ name: 'level', value: { value: hLevel } });
+                }
+
+                var val = undefined;
+                if (!isProt && (tag === 'input' || tag === 'textarea' || tag === 'select')) {
+                  val = clean(el.value, 64);
+                }
+                var name = (isInter || role === 'heading' || role === 'dialog' || role === 'alert' || role === 'status')
+                  ? accessibleName(el)
+                  : '';
+
+                var childIds = [];
+                if (!isProt && !isInter) {
+                  for (var c = 0; c < el.childNodes.length; c++) {
+                    walk(el.childNodes[c], childIds);
+                    if (hitCap) break;
+                  }
+                }
+                var rec = {
+                  nodeId: bid,
+                  backendDOMNodeId: bid,
+                  role: role,
+                  name: name || null,
+                  ignored: false,
+                  properties: props,
+                  childIds: childIds
+                };
+                if (!isProt && val) rec.value = val;
+                nodes.push(rec);
+                parentList.push(bid);
+                totalNodes++;
               }
-              var rec = {
-                nodeId: bid,
-                backendDOMNodeId: bid,
-                role: role,
-                name: name || null,
+
+              var topChildren = [];
+              for (var i = 0; i < frameRoot.childNodes.length; i++) {
+                walk(frameRoot.childNodes[i], topChildren);
+                if (hitCap) break;
+              }
+              nodes.unshift({
+                nodeId: rootId,
+                role: 'RootWebArea',
+                name: clean((doc && doc.title) || '', 160),
                 ignored: false,
-                properties: props,
-                childIds: childIds
-              };
-              if (!isProt && val) rec.value = val;
-              nodes.push(rec);
-              parentList.push(bid);
+                properties: [],
+                childIds: topChildren
+              });
+
+              trees.push({
+                frame: { frameId: frameId, url: frameUrl },
+                tree: { nodes: nodes }
+              });
             }
 
-            var topChildren = [];
-            if (rootEl) {
-              for (var i = 0; i < rootEl.childNodes.length; i++) {
-                walk(rootEl.childNodes[i], topChildren);
-                if (nodes.length >= nodeCap) break;
-              }
-            }
-            nodes.unshift({
-              nodeId: rootId,
-              role: 'RootWebArea',
-              name: clean(document.title || '', 160),
-              ignored: false,
-              properties: [],
-              childIds: topChildren
-            });
-
-            return [{
-              frame: { frameId: 'main', url: location.href },
-              tree: { nodes: nodes }
-            }];
+            collectFrame(document, window, rootEl, 'main', location.href, 0);
+            return { trees: trees, truncated: hitCap };
           }
 
           function extractArticle(maxChars) {
@@ -344,33 +454,49 @@ object HyObservationScript {
             roleAlias: ROLE_ALIAS,
             updateToken: function(next) { BRIDGE_TOKEN = next; },
             snapshot: function(selector, maxNodes) {
+              var collected = collectTree(selector, maxNodes);
+              var gate = detectHumanGate();
               return {
                 url: location.href,
                 title: clean(document.title || '', 160),
-                gate: detectHumanGate(),
-                trees: collectTree(selector, maxNodes)
+                gate: gate,
+                challengeFlags: gate && gate.flags ? gate.flags : [],
+                treeTruncated: collected.truncated,
+                trees: collected.trees
               };
             },
             detectGate: function() {
               return detectHumanGate();
             },
             click: function(ref, selector) {
+              if (!ref && !selector) return { ok: false, error: 'Missing target ref or selector' };
               var el = resolveTarget(ref, selector);
               if (!el) return { ok: false, error: 'Target element not found' };
+              if (el.disabled) return { ok: false, error: 'Target element is disabled' };
               el.scrollIntoView({ block: 'center', inline: 'nearest' });
               el.focus && el.focus();
               el.click();
               return { ok: true, detail: 'Clicked ' + inferRole(el) };
             },
             type: function(ref, selector, text, clearFirst, submit) {
+              if (!ref && !selector) return { ok: false, error: 'Missing target ref or selector' };
               var el = resolveTarget(ref, selector);
               if (!el) return { ok: false, error: 'Target element not found' };
+              if (el.disabled || el.readOnly) return { ok: false, error: 'Target element is disabled or read-only' };
+              var tag = (el.tagName || '').toUpperCase();
+              if (tag !== 'INPUT' && tag !== 'TEXTAREA' && !el.isContentEditable) {
+                return { ok: false, error: 'Target element is not editable' };
+              }
               el.scrollIntoView({ block: 'center', inline: 'nearest' });
               el.focus && el.focus();
-              var nextVal = clearFirst ? String(text) : String(el.value || '') + String(text);
-              var proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-              var desc = Object.getOwnPropertyDescriptor(proto, 'value');
-              if (desc && desc.set) desc.set.call(el, nextVal); else el.value = nextVal;
+              var nextVal = clearFirst ? String(text) : String((el.isContentEditable ? el.textContent : el.value) || '') + String(text);
+              if (el.isContentEditable && tag !== 'INPUT' && tag !== 'TEXTAREA') {
+                el.textContent = nextVal;
+              } else {
+                var proto = tag === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+                var desc = Object.getOwnPropertyDescriptor(proto, 'value');
+                if (desc && desc.set) desc.set.call(el, nextVal); else el.value = nextVal;
+              }
               el.dispatchEvent(new Event('input', { bubbles: true }));
               el.dispatchEvent(new Event('change', { bubbles: true }));
               if (submit) dispatchKey(el, 'Enter');

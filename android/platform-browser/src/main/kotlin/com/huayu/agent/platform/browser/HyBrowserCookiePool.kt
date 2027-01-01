@@ -1,8 +1,8 @@
 package com.huayu.agent.platform.browser
 
-import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.WebView
+import java.net.URI
 import java.util.Locale
 
 /**
@@ -101,7 +101,7 @@ class HyBrowserCookiePool(
                 ok = false,
                 errorCode = "INVALID_ORIGIN",
             )
-        val targetHost = Uri.parse(validatedOrigin).host?.lowercase(Locale.ROOT).orEmpty()
+        val targetHost = extractHost(validatedOrigin)
         var synced = 0
         var skipped = 0
         val store = try {
@@ -125,11 +125,11 @@ class HyBrowserCookiePool(
                         skipped++
                         continue
                     }
-                    if (cookie.name.any { it == '\r' || it == '\n' || it == ';' }) {
+                    if (hasHeaderInjectionChars(cookie.name) || hasHeaderInjectionChars(cookie.path)) {
                         skipped++
                         continue
                     }
-                    if (cookie.value.any { it == '\r' || it == '\n' || it == ';' }) {
+                    if (cookie.value.any { it == '\r' || it == '\n' || it == ';' || it == '\u0000' }) {
                         skipped++
                         continue
                     }
@@ -153,13 +153,27 @@ class HyBrowserCookiePool(
     }
 
     companion object {
-        fun normalizeOrigin(raw: String): String? {
+        private fun hasHeaderInjectionChars(raw: String): Boolean =
+            raw.any { it == '\r' || it == '\n' || it == ';' || it == '\u0000' }
+
+        private fun parseHttpUri(raw: String): URI? {
             val trimmed = raw.trim()
-            val uri = runCatching { Uri.parse(trimmed) }.getOrNull() ?: return null
+            if (trimmed.isEmpty() || trimmed.any { it == '\r' || it == '\n' || it == '\u0000' }) return null
+            val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
             val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
             if (scheme != "https" && scheme != "http") return null
-            val host = uri.host?.lowercase(Locale.ROOT) ?: return null
-            if (host.isBlank()) return null
+            if (uri.host.isNullOrBlank()) return null
+            return uri
+        }
+
+        internal fun extractHost(raw: String): String =
+            parseHttpUri(raw)?.host?.lowercase(Locale.ROOT).orEmpty()
+
+        fun normalizeOrigin(raw: String): String? {
+            val uri = parseHttpUri(raw) ?: return null
+            if (!uri.rawUserInfo.isNullOrEmpty()) return null
+            val scheme = uri.scheme.lowercase(Locale.ROOT)
+            val host = uri.host.lowercase(Locale.ROOT)
             val port = uri.port
             val portPart = if (port > 0 && !((scheme == "https" && port == 443) || (scheme == "http" && port == 80))) {
                 ":$port"
@@ -170,18 +184,23 @@ class HyBrowserCookiePool(
         }
 
         fun isDomainAllowed(targetHost: String, cookieDomain: String): Boolean {
-            if (targetHost.isBlank()) return false
-            val normalizedCookieDomain = cookieDomain.trim().trimStart('.').lowercase(Locale.ROOT)
-            if (normalizedCookieDomain.isBlank()) return true
-            return targetHost == normalizedCookieDomain || targetHost.endsWith(".$normalizedCookieDomain")
+            val normalizedTarget = targetHost.trim().lowercase(Locale.ROOT)
+            if (normalizedTarget.isBlank()) return false
+            val rawDomain = cookieDomain.trim()
+            if (rawDomain.isEmpty()) return true
+            if (rawDomain.any { it.isWhitespace() || it == '/' || it == '\\' || it == ':' || it == '\u0000' }) {
+                return false
+            }
+            val normalizedCookieDomain = rawDomain.trimStart('.').lowercase(Locale.ROOT)
+            if (normalizedCookieDomain.isBlank()) return false
+            return normalizedTarget == normalizedCookieDomain ||
+                normalizedTarget.endsWith(".$normalizedCookieDomain")
         }
 
         fun isAllowedNavigationUrl(raw: String): Boolean {
             val trimmed = raw.trim()
             if (trimmed == "about:blank") return true
-            val uri = runCatching { Uri.parse(trimmed) }.getOrNull() ?: return false
-            val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return false
-            return (scheme == "https" || scheme == "http") && !uri.host.isNullOrBlank()
+            return parseHttpUri(trimmed) != null
         }
     }
 }

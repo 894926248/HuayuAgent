@@ -1,6 +1,7 @@
 package com.huayu.agent.platform.browser
 
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,7 +40,245 @@ data class HyCdpTarget(
     val url: String,
     val type: String,
     val webSocketDebuggerUrl: String?,
-)
+) {
+    override fun toString(): String =
+        "HyCdpTarget(id=$id, type=$type, hasWsUrl=${!webSocketDebuggerUrl.isNullOrBlank()})"
+}
+
+data class HyCdpRpcError(
+    val code: Int,
+    val message: String,
+) {
+    override fun toString(): String =
+        "HyCdpRpcError(code=$code, message=${HyBrowserErrors.sanitizeMessage(message)})"
+}
+
+class HyCdpRpcResponse(
+    val id: Long?,
+    val result: JSONObject?,
+    val error: HyCdpRpcError?,
+) {
+    val isSuccess: Boolean get() = error == null && result != null
+
+    override fun toString(): String =
+        "HyCdpRpcResponse(id=$id, hasResult=${result != null}, error=$error)"
+}
+
+data class HyCdpNavigateResult(
+    val ok: Boolean,
+    val frameId: String? = null,
+    val loaderId: String? = null,
+    val errorText: String? = null,
+) {
+    override fun toString(): String =
+        "HyCdpNavigateResult(ok=$ok, frameId=$frameId, errorText=${errorText?.let(HyBrowserErrors::sanitizeMessage)})"
+}
+
+class HyCdpEvaluateResult(
+    val ok: Boolean,
+    val value: String? = null,
+    val errorDetail: String? = null,
+) {
+    override fun toString(): String =
+        "HyCdpEvaluateResult(ok=$ok, valueLength=${value?.length ?: 0}, errorDetail=${errorDetail?.let(HyBrowserErrors::sanitizeMessage)})"
+}
+
+class HyCdpCookieParseResult(
+    val cookies: List<HyEphemeralCookie>,
+    val skippedCount: Int,
+) {
+    fun clearAll() {
+        cookies.forEach(HyEphemeralCookie::clear)
+    }
+
+    override fun toString(): String =
+        "HyCdpCookieParseResult(count=${cookies.size}, skipped=$skippedCount)"
+}
+
+/**
+ * Pure Kotlin CDP JSON-RPC command builder and response parser shared by [HyCdpBridgeAdapter]
+ * and pure JVM unit tests. Strictly redacts cookie values and error payloads.
+ */
+object HyCdpJsonRpc {
+    fun buildRequest(id: Long, method: String, params: JSONObject = JSONObject()): String =
+        JSONObject()
+            .put("id", id)
+            .put("method", method)
+            .put("params", params)
+            .toString()
+
+    fun buildPageNavigate(id: Long, url: String): String =
+        buildRequest(id, "Page.navigate", JSONObject().put("url", url))
+
+    fun buildRuntimeEvaluate(
+        id: Long,
+        expression: String,
+        returnByValue: Boolean = true,
+        awaitPromise: Boolean = false,
+    ): String = buildRequest(
+        id,
+        "Runtime.evaluate",
+        JSONObject()
+            .put("expression", expression)
+            .put("returnByValue", returnByValue)
+            .put("awaitPromise", awaitPromise),
+    )
+
+    fun buildGetCookies(id: Long, urls: List<String>): String = buildRequest(
+        id,
+        "Network.getCookies",
+        JSONObject().put("urls", JSONArray().apply { urls.forEach(::put) }),
+    )
+
+    fun buildGetTargets(id: Long): String = buildRequest(id, "Target.getTargets")
+
+    fun parseResponse(rawJson: String): HyCdpRpcResponse {
+        val obj = runCatching { JSONObject(rawJson) }.getOrNull()
+            ?: return HyCdpRpcResponse(
+                id = null,
+                result = null,
+                error = HyCdpRpcError(-32700, "Malformed CDP JSON response"),
+            )
+        val id = if (obj.has("id") && !obj.isNull("id")) obj.optLong("id") else null
+        val errObj = obj.optJSONObject("error")
+        val error = errObj?.let {
+            HyCdpRpcError(
+                code = it.optInt("code", -32000),
+                message = HyBrowserErrors.sanitizeMessage(it.optString("message", "CDP error")),
+            )
+        }
+        val resultObj = obj.optJSONObject("result")
+            ?: if (error == null && (obj.has("cookies") || obj.has("targetInfos") || obj.has("frameId"))) obj else null
+        return HyCdpRpcResponse(id = id, result = resultObj, error = error)
+    }
+
+    fun parseTargetsResponse(rawJson: String, pagesOnly: Boolean = true): List<HyCdpTarget> {
+        val response = parseResponse(rawJson)
+        val arr = response.result?.optJSONArray("targetInfos")
+            ?: runCatching { JSONArray(rawJson) }.getOrNull()
+            ?: return emptyList()
+        val out = ArrayList<HyCdpTarget>(arr.length())
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val type = item.optString("type", "")
+            if (pagesOnly && type != "page") continue
+            val id = item.optString("targetId").ifBlank { item.optString("id") }
+            if (id.isBlank()) continue
+            out.add(
+                HyCdpTarget(
+                    id = id,
+                    title = item.optString("title", ""),
+                    url = item.optString("url", ""),
+                    type = type,
+                    webSocketDebuggerUrl = item.optString("webSocketDebuggerUrl").ifBlank { null },
+                ),
+            )
+        }
+        return out
+    }
+
+    fun parseNavigateResponse(rawJson: String): HyCdpNavigateResult {
+        val response = parseResponse(rawJson)
+        if (response.error != null) {
+            return HyCdpNavigateResult(ok = false, errorText = response.error.message)
+        }
+        val res = response.result ?: return HyCdpNavigateResult(ok = false, errorText = "Empty CDP navigate response")
+        val errorText = res.optString("errorText").takeIf { it.isNotBlank() }
+        if (errorText != null) {
+            return HyCdpNavigateResult(
+                ok = false,
+                frameId = res.optString("frameId").ifBlank { null },
+                loaderId = res.optString("loaderId").ifBlank { null },
+                errorText = HyBrowserErrors.sanitizeMessage(errorText),
+            )
+        }
+        return HyCdpNavigateResult(
+            ok = true,
+            frameId = res.optString("frameId").ifBlank { null },
+            loaderId = res.optString("loaderId").ifBlank { null },
+        )
+    }
+
+    fun parseEvaluateResponse(rawJson: String, maxChars: Int = 16_000): HyCdpEvaluateResult {
+        val limit = maxChars.coerceIn(HyEvalJsPolicy.MIN_RESULT_CHARS, HyEvalJsPolicy.MAX_RESULT_CHARS)
+        val response = parseResponse(rawJson)
+        if (response.error != null) {
+            return HyCdpEvaluateResult(ok = false, errorDetail = response.error.message)
+        }
+        val res = response.result ?: return HyCdpEvaluateResult(ok = false, errorDetail = "Empty CDP evaluate response")
+        val exception = res.optJSONObject("exceptionDetails")
+        if (exception != null) {
+            val detail = exception.optJSONObject("exception")?.optString("description")
+                ?: exception.optString("text", "Script evaluation error")
+            return HyCdpEvaluateResult(ok = false, errorDetail = HyBrowserErrors.sanitizeMessage(detail))
+        }
+        val inner = res.optJSONObject("result")
+        val rawValue = when {
+            inner == null -> res.toString()
+            !inner.has("value") || inner.isNull("value") -> "null"
+            else -> inner.opt("value")?.toString() ?: "null"
+        }
+        return HyCdpEvaluateResult(
+            ok = true,
+            value = HyBrowserErrors.sanitizeMessage(rawValue, maxLen = limit),
+        )
+    }
+
+    /**
+     * Parses CDP `Network.getCookies` response and strictly filters entries to [targetOrigin] host.
+     * Cookie values are kept strictly in memory as [CharArray] and disallowed domains are dropped
+     * immediately without copying their values into memory objects.
+     */
+    fun parseAndFilterCookies(rawJson: String, targetOrigin: String): HyCdpCookieParseResult {
+        val normalizedOrigin = HyBrowserCookiePool.normalizeOrigin(targetOrigin)
+            ?: return HyCdpCookieParseResult(emptyList(), skippedCount = 0)
+        val targetHost = HyBrowserCookiePool.extractHost(normalizedOrigin)
+        val response = parseResponse(rawJson)
+        if (response.error != null) {
+            return HyCdpCookieParseResult(emptyList(), skippedCount = 0)
+        }
+        val cookiesArr = response.result?.optJSONArray("cookies") ?: return HyCdpCookieParseResult(emptyList(), 0)
+        val accepted = ArrayList<HyEphemeralCookie>(cookiesArr.length())
+        var skipped = 0
+        for (i in 0 until cookiesArr.length()) {
+            val c = cookiesArr.optJSONObject(i)
+            if (c == null) {
+                skipped++
+                continue
+            }
+            val name = c.optString("name", "")
+            val domain = c.optString("domain", "")
+            val path = c.optString("path", "/")
+            if (name.isBlank() ||
+                !HyBrowserCookiePool.isDomainAllowed(targetHost, domain) ||
+                name.any { it == '\r' || it == '\n' || it == ';' || it == '\u0000' } ||
+                path.any { it == '\r' || it == '\n' || it == ';' || it == '\u0000' }
+            ) {
+                skipped++
+                continue
+            }
+            val valueStr = c.optString("value", "")
+            if (valueStr.any { it == '\r' || it == '\n' || it == ';' || it == '\u0000' }) {
+                skipped++
+                continue
+            }
+            accepted.add(
+                HyEphemeralCookie(
+                    name = name,
+                    value = valueStr.toCharArray(),
+                    domain = domain,
+                    path = path,
+                    secure = c.optBoolean("secure", true),
+                    httpOnly = c.optBoolean("httpOnly", true),
+                    expiresEpochSeconds = c.optDouble("expires", -1.0)
+                        .takeIf { it > 0.0 }
+                        ?.toLong(),
+                ),
+            )
+        }
+        return HyCdpCookieParseResult(accepted, skippedCount = skipped)
+    }
+}
 
 /**
  * Minimal CDP session transport pluggable over WebSocket or forwarded loopback pipe.
@@ -65,15 +304,20 @@ class HyCdpBridgeAdapter(
     private val forwarder: HyzukuLocalSocketForwarder,
     private val transport: CdpSessionTransport,
     private val cookieTarget: HyCookieSyncTarget,
+    private val allowEvalJs: Boolean = false,
 ) : HyBrowserPort {
     override val backendKind: HyBrowserBackendKind = HyBrowserBackendKind.ChromeCdp
 
+    private val requestIds = AtomicLong(1L)
     private val stableRefs = StableRefRegistry()
     private val _tabsState = MutableStateFlow<List<HyTabInfo>>(emptyList())
     override val tabsState: StateFlow<List<HyTabInfo>> = _tabsState.asStateFlow()
 
     @Volatile private var forwardedPort: Int? = null
     @Volatile private var activeTargetId: String? = null
+
+    override fun toString(): String =
+        "HyCdpBridgeAdapter(backend=$backendKind, connected=${forwardedPort != null}, activeTargetId=$activeTargetId)"
 
     suspend fun ensureConnected(): Int? {
         forwardedPort?.let { return it }
@@ -125,34 +369,15 @@ class HyCdpBridgeAdapter(
                 errorCode = "CDP_READ_FAILED",
             )
 
-        val ephemeral = ArrayList<HyEphemeralCookie>()
+        var parsed: HyCdpCookieParseResult? = null
         return try {
-            val root = JSONObject(rawResponse)
-            val resultObj = root.optJSONObject("result") ?: root
-            val cookiesArr = resultObj.optJSONArray("cookies") ?: JSONArray()
-            for (i in 0 until cookiesArr.length()) {
-                val c = cookiesArr.optJSONObject(i) ?: continue
-                val name = c.optString("name", "")
-                val valueStr = c.optString("value", "")
-                if (name.isBlank()) continue
-                ephemeral.add(
-                    HyEphemeralCookie(
-                        name = name,
-                        value = valueStr.toCharArray(),
-                        domain = c.optString("domain", ""),
-                        path = c.optString("path", "/"),
-                        secure = c.optBoolean("secure", true),
-                        httpOnly = c.optBoolean("httpOnly", true),
-                        expiresEpochSeconds = c.optDouble("expires", -1.0)
-                            .takeIf { it > 0.0 }
-                            ?.toLong(),
-                    ),
-                )
-            }
+            val result = HyCdpJsonRpc.parseAndFilterCookies(rawResponse, normalizedOrigin)
+            parsed = result
             // cookieTarget.applySiteCookies unconditionally zeroes every CharArray in finally.
-            cookieTarget.applySiteCookies(normalizedOrigin, ephemeral)
+            val applied = cookieTarget.applySiteCookies(normalizedOrigin, result.cookies)
+            applied.copy(skippedCount = applied.skippedCount + result.skippedCount)
         } catch (_: Throwable) {
-            ephemeral.forEach(HyEphemeralCookie::clear)
+            parsed?.clearAll()
             CookieSyncSummary(
                 origin = normalizedOrigin,
                 syncedCount = 0,
@@ -161,13 +386,20 @@ class HyCdpBridgeAdapter(
                 errorCode = "COOKIE_PARSE_FAILED",
             )
         } finally {
-            ephemeral.forEach(HyEphemeralCookie::clear)
+            parsed?.clearAll()
         }
     }
 
     private suspend fun refreshTargets(): List<HyCdpTarget> {
         val port = ensureConnected() ?: return emptyList()
-        val targets = transport.listTargets(port).filter { it.type == "page" }
+        var targets = transport.listTargets(port).filter { it.type == "page" }
+        if (targets.isEmpty()) {
+            val probeId = activeTargetId ?: "browser"
+            val rpcRaw = transport.sendCommand(probeId, "Target.getTargets")
+            if (!rpcRaw.isNullOrBlank()) {
+                targets = HyCdpJsonRpc.parseTargetsResponse(rpcRaw, pagesOnly = true)
+            }
+        }
         if (activeTargetId == null && targets.isNotEmpty()) {
             activeTargetId = targets.first().id
         }
@@ -208,8 +440,12 @@ class HyCdpBridgeAdapter(
             "Page.navigate",
             JSONObject().put("url", command.url).toString(),
         ) ?: return HyBrowserActionResult.failure(backendKind, HyBrowserErrors.unavailable("CDP navigate failed"))
-        if (res.contains("\"errorText\"")) {
-            return HyBrowserActionResult.failure(backendKind, HyBrowserErrors.internal("CDP navigation error"))
+        val navResult = HyCdpJsonRpc.parseNavigateResponse(res)
+        if (!navResult.ok) {
+            return HyBrowserActionResult.failure(
+                backendKind,
+                HyBrowserErrors.internal(navResult.errorText ?: "CDP navigation error"),
+            )
         }
         stableRefs.clear()
         val updated = refreshTargets().firstOrNull { it.id == targetId }
@@ -278,6 +514,11 @@ class HyCdpBridgeAdapter(
             mode = command.mode,
             budget = command.budget,
         )
+        val detection = HyChallengeDetector.detect(
+            trees = trees,
+            url = tabMeta?.url.orEmpty(),
+            title = tabMeta?.title.orEmpty(),
+        )
         return HyBrowserActionResult.success(
             backendKind,
             HyObservationSnapshot(
@@ -290,55 +531,101 @@ class HyCdpBridgeAdapter(
                 nodeCount = rendered.nodeCount,
                 truncated = rendered.truncated,
                 refs = rendered.refs,
+                needsYouReason = detection?.primaryReason,
+                needsYouIndicator = detection?.indicator,
+                challengeFlags = detection?.flags.orEmpty(),
             ),
         )
     }
 
-    override suspend fun click(command: HyBrowserCommand.Click): HyBrowserActionResult<String> =
-        cdpEvalAction(command.tabId, HyObservationScript.clickCall(resolveNodeKey(command.ref), command.selector))
+    override suspend fun click(command: HyBrowserCommand.Click): HyBrowserActionResult<String> {
+        val nodeKey = when (val r = HyRefValidator.resolve(stableRefs, command.ref, command.selector, requireTarget = true)) {
+            is HyRefValidator.Resolution.Invalid -> return HyBrowserActionResult.failure(backendKind, r.problem)
+            is HyRefValidator.Resolution.Resolved -> r.backendNodeId
+        }
+        return cdpEvalAction(command.tabId, HyObservationScript.clickCall(nodeKey, command.selector))
+    }
 
-    override suspend fun type(command: HyBrowserCommand.Type): HyBrowserActionResult<String> =
-        cdpEvalAction(
+    override suspend fun type(command: HyBrowserCommand.Type): HyBrowserActionResult<String> {
+        if (command.text.length > HyBrowserJsBridge.MAX_TYPE_TEXT_CHARS) {
+            return HyBrowserActionResult.failure(backendKind, HyBrowserErrors.invalidArgument("type text exceeds max length"))
+        }
+        val nodeKey = when (val r = HyRefValidator.resolve(stableRefs, command.ref, command.selector, requireTarget = true)) {
+            is HyRefValidator.Resolution.Invalid -> return HyBrowserActionResult.failure(backendKind, r.problem)
+            is HyRefValidator.Resolution.Resolved -> r.backendNodeId
+        }
+        return cdpEvalAction(
             command.tabId,
-            HyObservationScript.typeCall(
-                resolveNodeKey(command.ref),
-                command.selector,
-                command.text,
-                command.clearFirst,
-                command.submit,
-            ),
+            HyObservationScript.typeCall(nodeKey, command.selector, command.text, command.clearFirst, command.submit),
         )
+    }
 
-    override suspend fun press(command: HyBrowserCommand.Press): HyBrowserActionResult<String> =
-        cdpEvalAction(command.tabId, HyObservationScript.pressCall(resolveNodeKey(command.ref), command.selector, command.key))
+    override suspend fun press(command: HyBrowserCommand.Press): HyBrowserActionResult<String> {
+        if (command.key.isBlank() || command.key.length > HyBrowserJsBridge.MAX_KEY_NAME_CHARS) {
+            return HyBrowserActionResult.failure(backendKind, HyBrowserErrors.invalidArgument("Invalid key name"))
+        }
+        val nodeKey = when (val r = HyRefValidator.resolve(stableRefs, command.ref, command.selector, requireTarget = false)) {
+            is HyRefValidator.Resolution.Invalid -> return HyBrowserActionResult.failure(backendKind, r.problem)
+            is HyRefValidator.Resolution.Resolved -> r.backendNodeId
+        }
+        return cdpEvalAction(command.tabId, HyObservationScript.pressCall(nodeKey, command.selector, command.key.trim()))
+    }
 
-    override suspend fun select(command: HyBrowserCommand.Select): HyBrowserActionResult<String> =
-        cdpEvalAction(command.tabId, HyObservationScript.selectCall(resolveNodeKey(command.ref), command.selector, command.value))
+    override suspend fun select(command: HyBrowserCommand.Select): HyBrowserActionResult<String> {
+        val nodeKey = when (val r = HyRefValidator.resolve(stableRefs, command.ref, command.selector, requireTarget = true)) {
+            is HyRefValidator.Resolution.Invalid -> return HyBrowserActionResult.failure(backendKind, r.problem)
+            is HyRefValidator.Resolution.Resolved -> r.backendNodeId
+        }
+        return cdpEvalAction(command.tabId, HyObservationScript.selectCall(nodeKey, command.selector, command.value))
+    }
 
-    override suspend fun scroll(command: HyBrowserCommand.Scroll): HyBrowserActionResult<String> =
-        cdpEvalAction(
+    override suspend fun scroll(command: HyBrowserCommand.Scroll): HyBrowserActionResult<String> {
+        val nodeKey = when (val r = HyRefValidator.resolve(stableRefs, command.ref, command.selector, requireTarget = false)) {
+            is HyRefValidator.Resolution.Invalid -> return HyBrowserActionResult.failure(backendKind, r.problem)
+            is HyRefValidator.Resolution.Resolved -> r.backendNodeId
+        }
+        return cdpEvalAction(
             command.tabId,
-            HyObservationScript.scrollCall(resolveNodeKey(command.ref), command.selector, command.direction, command.amountPx),
+            HyObservationScript.scrollCall(nodeKey, command.selector, command.direction, command.amountPx),
         )
+    }
 
     override suspend fun waitFor(command: HyBrowserCommand.WaitFor): HyBrowserActionResult<String> =
         cdpEvalAction(command.tabId, HyObservationScript.waitConditionCall(command.condition))
 
     override suspend fun evalJs(command: HyBrowserCommand.EvalJs): HyBrowserActionResult<String> {
-        val targetId = resolveTargetId(command.tabId)
+        val denied = HyEvalJsPolicy.validate(command.script, allowEvalJs)
+        if (denied != null) {
+            return HyBrowserActionResult.failure(backendKind, denied)
+        }
+        return sendEvalExpression(command.tabId, command.script, command.maxResultChars)
+    }
+
+    private suspend fun sendEvalExpression(
+        tabId: String?,
+        expression: String,
+        maxResultChars: Int = 16_000,
+    ): HyBrowserActionResult<String> {
+        val targetId = resolveTargetId(tabId)
             ?: return HyBrowserActionResult.failure(backendKind, HyBrowserErrors.unavailable("Chrome CDP socket unavailable"))
         val raw = transport.sendCommand(
             targetId,
             "Runtime.evaluate",
             JSONObject()
-                .put("expression", command.script)
+                .put("id", requestIds.getAndIncrement())
+                .put("expression", expression)
                 .put("returnByValue", true)
                 .toString(),
         ) ?: return HyBrowserActionResult.failure(backendKind, HyBrowserErrors.unavailable("CDP evaluate failed"))
-        return HyBrowserActionResult.success(
-            backendKind,
-            HyBrowserErrors.sanitizeMessage(raw, command.maxResultChars.coerceIn(100, 64_000)),
-        )
+        val evalResult = HyCdpJsonRpc.parseEvaluateResponse(raw, maxResultChars)
+        return if (evalResult.ok) {
+            HyBrowserActionResult.success(backendKind, evalResult.value ?: "null")
+        } else {
+            HyBrowserActionResult.failure(
+                backendKind,
+                HyBrowserErrors.internal(evalResult.errorDetail ?: "CDP evaluate error"),
+            )
+        }
     }
 
     override suspend fun screenshot(command: HyBrowserCommand.Screenshot): HyBrowserActionResult<HyScreenshotResult> {
@@ -402,13 +689,8 @@ class HyCdpBridgeAdapter(
         _tabsState.value = emptyList()
     }
 
-    private fun resolveNodeKey(ref: String?): String? {
-        if (ref.isNullOrBlank()) return null
-        return stableRefs.lookupByRef(ref)?.backendNodeId ?: ref
-    }
-
     private suspend fun cdpEvalAction(tabId: String?, expression: String): HyBrowserActionResult<String> {
-        val res = evalJs(HyBrowserCommand.EvalJs(tabId = tabId, script = expression))
+        val res = sendEvalExpression(tabId = tabId, expression = expression)
         return if (res.ok) {
             HyBrowserActionResult.success(backendKind, res.value ?: "ok")
         } else {
