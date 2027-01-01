@@ -24,17 +24,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.BatteryChargingFull
-import androidx.compose.material.icons.outlined.CloudDownload
-import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.FolderCopy
-import androidx.compose.material.icons.outlined.Group
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.Security
-import androidx.compose.material.icons.outlined.SystemUpdate
-import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.SystemUpdate
+import com.huayu.agent.design.DawnRoundedIcons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -592,7 +591,7 @@ fun SettingsScreen(
             DawnSectionGroup(header = stringResource(R.string.app_settings_group_general)) {
                 DawnListRow(
                     title = stringResource(R.string.app_lang_title),
-                    leading = { SettingsRowIcon(Icons.Outlined.Language) },
+                    leading = { SettingsRowIcon(Icons.Rounded.Language) },
                     trailing = {
                         Text(
                             text = currentLangLabel,
@@ -607,7 +606,7 @@ fun SettingsScreen(
                 )
                 DawnSwitchRow(
                     title = stringResource(R.string.app_settings_dark_mode),
-                    leadingIcon = Icons.Outlined.DarkMode,
+                    leadingIcon = Icons.Rounded.DarkMode,
                     checked = darkTheme,
                     onCheckedChange = { onToggleTheme() },
                     modifier = Modifier
@@ -622,7 +621,7 @@ fun SettingsScreen(
             DawnSectionGroup(header = stringResource(R.string.app_settings_group_permissions)) {
                 DawnListRow(
                     title = stringResource(R.string.app_storage_title),
-                    leading = { SettingsRowIcon(Icons.Outlined.FolderCopy) },
+                    leading = { SettingsRowIcon(DawnRoundedIcons.FolderFiles) },
                     trailing = {
                         SettingsStatusText(
                             text = stringResource(
@@ -646,7 +645,7 @@ fun SettingsScreen(
                 )
                 DawnListRow(
                     title = stringResource(R.string.app_settings_row_runtime),
-                    leading = { SettingsRowIcon(Icons.Outlined.CloudDownload) },
+                    leading = { SettingsRowIcon(Icons.Rounded.CloudDownload) },
                     trailing = {
                         SettingsStatusText(
                             text = stringResource(
@@ -667,7 +666,7 @@ fun SettingsScreen(
                 )
                 DawnListRow(
                     title = stringResource(R.string.app_settings_row_privilege),
-                    leading = { SettingsRowIcon(Icons.Outlined.Security) },
+                    leading = { SettingsRowIcon(Icons.Rounded.Security) },
                     trailing = {
                         SettingsStatusText(
                             text = stringResource(
@@ -688,7 +687,7 @@ fun SettingsScreen(
                 )
                 DawnListRow(
                     title = stringResource(R.string.app_settings_row_keepalive),
-                    leading = { SettingsRowIcon(Icons.Outlined.BatteryChargingFull) },
+                    leading = { SettingsRowIcon(Icons.Rounded.BatteryChargingFull) },
                     showChevron = true,
                     onClick = { activeSheet = SettingsSheetRoute.KeepAlive },
                 )
@@ -700,7 +699,7 @@ fun SettingsScreen(
             DawnSectionGroup(header = stringResource(R.string.app_settings_group_tools)) {
                 DawnListRow(
                     title = stringResource(R.string.app_settings_row_cli),
-                    leading = { SettingsRowIcon(Icons.Outlined.Terminal) },
+                    leading = { SettingsRowIcon(DawnRoundedIcons.Terminal) },
                     trailing = {
                         if (installedCliCount > 0) {
                             SettingsStatusText(
@@ -716,7 +715,7 @@ fun SettingsScreen(
                 )
                 DawnListRow(
                     title = stringResource(R.string.app_settings_row_accounts),
-                    leading = { SettingsRowIcon(Icons.Outlined.Group) },
+                    leading = { SettingsRowIcon(Icons.Rounded.Group) },
                     trailing = {
                         SettingsStatusText(
                             text = stringResource(R.string.app_accounts_count_empty),
@@ -730,7 +729,7 @@ fun SettingsScreen(
                 )
                 DawnListRow(
                     title = stringResource(R.string.app_settings_row_browser),
-                    leading = { SettingsRowIcon(Icons.Outlined.Public) },
+                    leading = { SettingsRowIcon(Icons.Rounded.Public) },
                     showChevron = true,
                     onClick = onOpenBrowser,
                 )
@@ -742,7 +741,7 @@ fun SettingsScreen(
             DawnSectionGroup(header = stringResource(R.string.app_settings_group_about)) {
                 DawnListRow(
                     title = stringResource(R.string.app_settings_row_check_update),
-                    leading = { SettingsRowIcon(Icons.Outlined.SystemUpdate) },
+                    leading = { SettingsRowIcon(Icons.Rounded.SystemUpdate) },
                     trailing = {
                         Text(
                             text = "v${appVersion.versionName}",
@@ -762,7 +761,7 @@ fun SettingsScreen(
                     } else {
                         null
                     },
-                    leading = { SettingsRowIcon(Icons.Outlined.Info) },
+                    leading = { SettingsRowIcon(Icons.Rounded.Info) },
                     trailing = {
                         if (debugUnlocked) {
                             SettingsStatusText(

@@ -22,13 +22,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.FileDownload
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.MoreHoriz
-import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Visibility
+import com.huayu.agent.design.DawnRoundedIcons
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -335,7 +335,7 @@ fun ArtifactsScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Close,
+                            imageVector = Icons.Rounded.Close,
                             contentDescription = stringResource(R.string.artifacts_action_dismiss),
                             tint = DawnPalette.textMuted(),
                             modifier = Modifier.size(16.dp),
@@ -353,7 +353,7 @@ fun ArtifactsScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 DawnEmptyState(
-                    icon = Icons.Outlined.FolderOpen,
+                    icon = DawnRoundedIcons.Folder,
                     title = stringResource(
                         if (hasActiveFilter) {
                             R.string.artifacts_empty_filtered_title
@@ -517,7 +517,7 @@ private fun ArtifactLibraryRow(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.MoreHoriz,
+                    imageVector = Icons.Rounded.MoreHoriz,
                     contentDescription = stringResource(R.string.artifacts_action_more),
                     tint = DawnPalette.textMuted(),
                     modifier = Modifier.size(20.dp),
@@ -530,7 +530,7 @@ private fun ArtifactLibraryRow(
             ) {
                 DawnDropdownMenuItem(
                     text = stringResource(R.string.artifacts_action_preview),
-                    icon = Icons.Outlined.Visibility,
+                    icon = Icons.Rounded.Visibility,
                     onClick = {
                         menuExpanded = false
                         onPreview()
@@ -538,7 +538,7 @@ private fun ArtifactLibraryRow(
                 )
                 DawnDropdownMenuItem(
                     text = stringResource(R.string.artifacts_action_export),
-                    icon = Icons.Outlined.FileDownload,
+                    icon = Icons.Rounded.FileDownload,
                     onClick = {
                         menuExpanded = false
                         onExport()
@@ -547,7 +547,7 @@ private fun ArtifactLibraryRow(
                 DawnDropdownDivider()
                 DawnDropdownMenuItem(
                     text = stringResource(R.string.artifacts_action_delete),
-                    icon = Icons.Outlined.DeleteOutline,
+                    icon = Icons.Rounded.DeleteOutline,
                     destructive = true,
                     onClick = {
                         menuExpanded = false
@@ -648,7 +648,7 @@ private fun ArtifactPreviewSheet(
                             verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Image,
+                                imageVector = Icons.Rounded.Image,
                                 contentDescription = null,
                                 tint = DawnPalette.textSecondary(),
                                 modifier = Modifier.size(36.dp),
@@ -683,7 +683,7 @@ private fun ArtifactPreviewSheet(
 
             DawnActionButton(
                 text = stringResource(R.string.artifacts_action_export),
-                icon = Icons.Outlined.FileDownload,
+                icon = Icons.Rounded.FileDownload,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = onExport,
             )

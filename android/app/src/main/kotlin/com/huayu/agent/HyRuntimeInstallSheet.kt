@@ -18,14 +18,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.CloudDownload
-import androidx.compose.material.icons.outlined.Memory
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Storage
-import androidx.compose.material.icons.outlined.Terminal
-import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.VerifiedUser
+import com.huayu.agent.design.DawnRoundedIcons
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -501,7 +501,7 @@ fun HyVmCapabilityProbeCard(
         ) {
             if (isProbing || probe == null) {
                 ProbeMetricRow(
-                    icon = Icons.Outlined.Memory,
+                    icon = Icons.Rounded.Memory,
                     label = stringResource(R.string.app_onb_probe_virt_label),
                     badgeText = stringResource(R.string.app_onb_probe_loading),
                     tone = DawnBadgeTone.Info,
@@ -526,7 +526,7 @@ fun HyVmCapabilityProbeCard(
                 }
 
                 ProbeMetricRow(
-                    icon = Icons.Outlined.Memory,
+                    icon = Icons.Rounded.Memory,
                     label = stringResource(R.string.app_onb_probe_virt_label),
                     badgeText = virtText,
                     tone = virtTone,
@@ -549,7 +549,7 @@ fun HyVmCapabilityProbeCard(
                     else -> DawnBadgeTone.Warning
                 }
                 ProbeMetricRow(
-                    icon = Icons.Outlined.Storage,
+                    icon = Icons.Rounded.Storage,
                     label = stringResource(R.string.app_onb_probe_storage_label),
                     badgeText = storageText,
                     tone = storageTone,
@@ -564,7 +564,7 @@ fun HyVmCapabilityProbeCard(
                     HyExecBackendKind.HyShell -> stringResource(R.string.app_onb_backend_hysandbox)
                 }
                 ProbeMetricRow(
-                    icon = Icons.Outlined.Terminal,
+                    icon = DawnRoundedIcons.Terminal,
                     label = stringResource(R.string.app_onb_probe_backend_label),
                     badgeText = backendLabel,
                     tone = DawnBadgeTone.Info,
@@ -1028,7 +1028,7 @@ fun HyRuntimeInstallCard(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     DawnIconBadge(
-                        icon = Icons.Outlined.CloudDownload,
+                        icon = Icons.Rounded.CloudDownload,
                         tint = if (installState is HyRuntimeInstallState.Verified) {
                             DawnPalette.success()
                         } else {
@@ -1220,7 +1220,7 @@ fun HyRuntimeInstallCard(
                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.VerifiedUser,
+                            imageVector = Icons.Rounded.VerifiedUser,
                             contentDescription = null,
                             tint = shaFg,
                             modifier = Modifier.size(16.dp),
@@ -1253,7 +1253,7 @@ fun HyRuntimeInstallCard(
                         HyRuntimeInstallState.Idle -> Triple(
                             stringResource(R.string.app_hyruntime_action_install),
                             DawnButtonState.Idle,
-                            Icons.Outlined.CloudDownload,
+                            Icons.Rounded.CloudDownload,
                         )
                         is HyRuntimeInstallState.FetchingManifest -> {
                             val label = stringResource(R.string.app_hyruntime_status_fetching_manifest)
@@ -1274,7 +1274,7 @@ fun HyRuntimeInstallCard(
                         is HyRuntimeInstallState.Paused -> Triple(
                             stringResource(R.string.app_hyruntime_action_resume),
                             DawnButtonState.Idle,
-                            Icons.Outlined.PlayArrow,
+                            Icons.Rounded.PlayArrow,
                         )
                         is HyRuntimeInstallState.Verifying -> {
                             val label = stringResource(R.string.app_hyruntime_status_verifying)
@@ -1286,7 +1286,7 @@ fun HyRuntimeInstallCard(
                         }
                         is HyRuntimeInstallState.Error -> {
                             val label = stringResource(R.string.app_hyruntime_action_retry)
-                            Triple(label, DawnButtonState.Error(label), Icons.Outlined.Refresh)
+                            Triple(label, DawnButtonState.Error(label), Icons.Rounded.Refresh)
                         }
                     }
 
@@ -1313,7 +1313,7 @@ fun HyRuntimeInstallCard(
                     ) {
                         DawnGhostButton(
                             text = stringResource(R.string.app_hyruntime_action_cancel),
-                            icon = Icons.Outlined.Close,
+                            icon = Icons.Rounded.Close,
                             enabled = installState !is HyRuntimeInstallState.Cancelling,
                             onClick = ::cancelInstall,
                         )
@@ -1322,7 +1322,7 @@ fun HyRuntimeInstallCard(
                     ) {
                         DawnGhostButton(
                             text = stringResource(R.string.app_hyruntime_action_verify),
-                            icon = Icons.Outlined.VerifiedUser,
+                            icon = Icons.Rounded.VerifiedUser,
                             onClick = ::reverifyInstalled,
                         )
                     }
@@ -1425,7 +1425,7 @@ fun HyRuntimeInstallBanner(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             DawnIconBadge(
-                icon = Icons.Outlined.CloudDownload,
+                icon = Icons.Rounded.CloudDownload,
                 containerColor = DawnPalette.cardBg(),
                 cornerRadius = DawnCorners.chip,
             )

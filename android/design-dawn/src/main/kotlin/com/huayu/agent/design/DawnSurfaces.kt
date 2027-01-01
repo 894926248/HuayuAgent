@@ -43,22 +43,16 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.FolderZip
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.RadioButtonUnchecked
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.TableChart
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -122,7 +116,7 @@ fun DawnProjectPill(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    leadingIcon: ImageVector = Icons.Outlined.Folder,
+    leadingIcon: ImageVector = DawnRoundedIcons.Folder,
     compact: Boolean = false,
     enabled: Boolean = true,
 ) {
@@ -171,7 +165,7 @@ fun DawnProjectPill(
             modifier = Modifier.weight(1f, fill = false),
         )
         Icon(
-            imageVector = Icons.Outlined.ChevronRight,
+            imageVector = DawnRoundedIcons.ChevronRight,
             contentDescription = null,
             tint = DawnPalette.textMuted(),
             modifier = Modifier.size(if (compact) 14.dp else 15.dp),
@@ -304,7 +298,7 @@ fun DawnFloatingTopBar(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Folder,
+                                    imageVector = DawnRoundedIcons.Folder,
                                     contentDescription = null,
                                     tint = DawnPalette.textSecondary(),
                                     modifier = Modifier.size(13.dp),
@@ -352,7 +346,7 @@ fun DawnFloatingTopBar(
 fun DawnPageTopBar(
     title: String,
     modifier: Modifier = Modifier,
-    navigationIcon: ImageVector? = Icons.AutoMirrored.Outlined.ArrowBack,
+    navigationIcon: ImageVector? = Icons.AutoMirrored.Rounded.ArrowBack,
     navigationContentDescription: String? = null,
     onNavigationClick: (() -> Unit)? = null,
     centered: Boolean = false,
@@ -508,7 +502,7 @@ fun DawnBottomNavBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(DawnPalette.bgSurface()),
+            .background(DawnPalette.bgCanvas()),
     ) {
         Row(
             modifier = Modifier
@@ -727,7 +721,7 @@ fun DawnListRow(
             }
             if (showChevron) {
                 Icon(
-                    imageVector = Icons.Outlined.ChevronRight,
+                    imageVector = DawnRoundedIcons.ChevronRight,
                     contentDescription = null,
                     tint = DawnPalette.textMuted(),
                     modifier = Modifier.size(18.dp),
@@ -793,7 +787,7 @@ fun DawnModelChip(
             modifier = Modifier.weight(1f, fill = false),
         )
         Icon(
-            imageVector = Icons.Outlined.KeyboardArrowDown,
+            imageVector = DawnRoundedIcons.ChevronDown,
             contentDescription = null,
             tint = DawnPalette.textMuted(),
             modifier = Modifier.size(15.dp),
@@ -933,7 +927,7 @@ fun DawnComposerCapsule(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Add,
+                            imageVector = DawnRoundedIcons.Plus,
                             contentDescription = attachDesc,
                             tint = DawnPalette.textPrimary().copy(alpha = if (enabled) 0.9f else 0.4f),
                             modifier = Modifier.size(22.dp),
@@ -1059,7 +1053,7 @@ fun DawnProcessToggleRow(
                 )
             }
             Icon(
-                imageVector = Icons.Outlined.ChevronRight,
+                imageVector = DawnRoundedIcons.ChevronRight,
                 contentDescription = stateDesc,
                 tint = DawnPalette.textMuted(),
                 modifier = Modifier
@@ -1147,7 +1141,7 @@ fun DawnToolChecklistCard(
                 ) {
                     when (item.status) {
                         DawnChecklistStatus.Completed -> Icon(
-                            imageVector = Icons.Outlined.CheckCircle,
+                            imageVector = Icons.Rounded.CheckCircle,
                             contentDescription = null,
                             tint = DawnPalette.success(),
                             modifier = Modifier.size(15.dp),
@@ -1160,14 +1154,14 @@ fun DawnToolChecklistCard(
                         )
 
                         DawnChecklistStatus.Pending -> Icon(
-                            imageVector = Icons.Outlined.RadioButtonUnchecked,
+                            imageVector = Icons.Rounded.RadioButtonUnchecked,
                             contentDescription = null,
                             tint = DawnPalette.textMuted(),
                             modifier = Modifier.size(15.dp),
                         )
 
                         DawnChecklistStatus.Failed -> Icon(
-                            imageVector = Icons.Outlined.ErrorOutline,
+                            imageVector = Icons.Rounded.ErrorOutline,
                             contentDescription = null,
                             tint = DawnPalette.errorFg(),
                             modifier = Modifier.size(15.dp),
@@ -1272,11 +1266,11 @@ fun DawnFileBadgeIcon(
     size: Dp = 24.dp,
 ) {
     val icon = when (kind) {
-        DawnFileKind.CODE -> Icons.Outlined.Code
-        DawnFileKind.IMG -> Icons.Outlined.Image
-        DawnFileKind.SHEET -> Icons.Outlined.TableChart
-        DawnFileKind.ARCHIVE -> Icons.Outlined.FolderZip
-        else -> Icons.Outlined.Description
+        DawnFileKind.CODE -> Icons.Rounded.Code
+        DawnFileKind.IMG -> Icons.Rounded.Image
+        DawnFileKind.SHEET -> Icons.Rounded.TableChart
+        DawnFileKind.ARCHIVE -> Icons.Rounded.FolderZip
+        else -> DawnRoundedIcons.Docs
     }
     Box(
         modifier = modifier.size(size),
@@ -1572,7 +1566,7 @@ fun DawnSearchPill(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Icon(
-            imageVector = Icons.Outlined.Search,
+            imageVector = DawnRoundedIcons.Search,
             contentDescription = null,
             tint = DawnPalette.textMuted(),
             modifier = Modifier.size(18.dp),
@@ -1612,7 +1606,7 @@ fun DawnSearchPill(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Close,
+                    imageVector = Icons.Rounded.Close,
                     contentDescription = clearDesc,
                     tint = DawnPalette.textMuted(),
                     modifier = Modifier.size(15.dp),

@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -208,7 +208,7 @@ fun WorkersScreen(
                             subtitle = "${worker.role} · ${worker.compactSummary}",
                             leading = {
                                 Icon(
-                                    imageVector = Icons.Outlined.Hub,
+                                    imageVector = Icons.Rounded.Hub,
                                     contentDescription = null,
                                     tint = DawnPalette.textPrimary().copy(alpha = 0.85f),
                                     modifier = Modifier.size(20.dp),

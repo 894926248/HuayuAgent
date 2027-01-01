@@ -29,12 +29,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.Timer
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Tune
+import com.huayu.agent.design.DawnRoundedIcons
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -220,7 +219,7 @@ fun AutomationsScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 DawnEmptyState(
-                    icon = Icons.Outlined.Schedule,
+                    icon = DawnRoundedIcons.NavClock,
                     title = stringResource(R.string.auto_empty_title),
                     subtitle = stringResource(R.string.auto_empty_subtitle),
                 ) {
@@ -536,7 +535,7 @@ private fun CreateAutomationSheet(
                         label = stringResource(R.string.auto_custom_schedule_toggle),
                         expanded = showCustomSchedule,
                         onToggle = { showCustomSchedule = !showCustomSchedule },
-                        leadingIcon = Icons.Outlined.Tune,
+                        leadingIcon = Icons.Rounded.Tune,
                     ) {
                         DawnTextField(
                             value = expression,
@@ -625,7 +624,7 @@ private fun CreateAutomationSheet(
 
             DawnActionButton(
                 text = stringResource(R.string.auto_save_action),
-                icon = Icons.Outlined.Schedule,
+                icon = DawnRoundedIcons.NavClock,
                 state = saveState,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
@@ -749,7 +748,7 @@ private fun AutomationDetailSheet(
 
             DawnActionButton(
                 text = stringResource(R.string.auto_run_once_action),
-                icon = Icons.Outlined.PlayArrow,
+                icon = Icons.Rounded.PlayArrow,
                 state = runState,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = onRunNow,
@@ -761,9 +760,9 @@ private fun AutomationDetailSheet(
 }
 
 private fun triggerIcon(kind: AutomationTriggerKind): ImageVector = when (kind) {
-    AutomationTriggerKind.Cron -> Icons.Outlined.Schedule
-    AutomationTriggerKind.Once -> Icons.Outlined.Timer
-    AutomationTriggerKind.Event -> Icons.Outlined.Bolt
+    AutomationTriggerKind.Cron -> DawnRoundedIcons.NavClock
+    AutomationTriggerKind.Once -> Icons.Rounded.Timer
+    AutomationTriggerKind.Event -> DawnRoundedIcons.Bolt
 }
 
 @Composable

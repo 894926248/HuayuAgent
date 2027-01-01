@@ -16,12 +16,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.CloudDownload
-import androidx.compose.material.icons.outlined.Group
-import androidx.compose.material.icons.outlined.OpenInBrowser
-import androidx.compose.material.icons.outlined.Terminal
-import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.VerifiedUser
+import com.huayu.agent.design.DawnRoundedIcons
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -146,7 +146,7 @@ internal fun LanguagePickerSheet(
                         trailing = if (choice == selected) {
                             {
                                 Icon(
-                                    imageVector = Icons.Outlined.Check,
+                                    imageVector = Icons.Rounded.Check,
                                     contentDescription = null,
                                     tint = DawnPalette.accent(),
                                     modifier = Modifier.size(18.dp),
@@ -451,7 +451,7 @@ internal fun AccountsSubSheet(
 
             DawnSectionGroup {
                 DawnEmptyState(
-                    icon = Icons.Outlined.Group,
+                    icon = Icons.Rounded.Group,
                     title = stringResource(R.string.app_accounts_empty_title),
                     subtitle = stringResource(R.string.app_accounts_empty_subtitle),
                 )
@@ -603,7 +603,7 @@ internal fun CliDetailActionSheet(
                         )
                         DawnActionButton(
                             text = stringResource(R.string.app_cli_action_open_hyruntime),
-                            icon = Icons.Outlined.CloudDownload,
+                            icon = Icons.Rounded.CloudDownload,
                             onClick = {
                                 onDismiss()
                                 onOpenHyRuntimeSheet()
@@ -676,7 +676,7 @@ internal fun CliDetailActionSheet(
                     title = stringResource(R.string.app_cli_action_plan),
                     leading = {
                         Icon(
-                            imageVector = Icons.Outlined.OpenInBrowser,
+                            imageVector = Icons.Rounded.OpenInBrowser,
                             contentDescription = null,
                             tint = DawnPalette.textSecondary(),
                             modifier = Modifier.size(18.dp),
@@ -739,7 +739,7 @@ internal fun DiagnosticsSessionDialog(
         confirmLabel = stringResource(R.string.app_debug_revoke_action),
         dismissLabel = stringResource(R.string.app_cli_dialog_close),
         destructive = true,
-        icon = Icons.Outlined.VerifiedUser,
+        icon = Icons.Rounded.VerifiedUser,
         onConfirm = {
             onRevoke()
             onDismiss()
@@ -764,7 +764,7 @@ internal fun CliInstallPlanDialog(
         title = stringResource(R.string.app_cli_dialog_title, installer.displayName),
         confirmLabel = stringResource(R.string.app_cli_dialog_open_source),
         dismissLabel = stringResource(R.string.app_cli_dialog_close),
-        icon = Icons.Outlined.Terminal,
+        icon = DawnRoundedIcons.Terminal,
         onConfirm = {
             onOpenOfficialPage()
             onDismiss()

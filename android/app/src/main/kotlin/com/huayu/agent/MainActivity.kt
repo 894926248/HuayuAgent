@@ -35,26 +35,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.AddComment
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.CloudDownload
-import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.Hub
-import androidx.compose.material.icons.outlined.Inventory2
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.LightMode
-import androidx.compose.material.icons.outlined.Menu
-import androidx.compose.material.icons.outlined.PersonOutline
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.rounded.ChatBubble
-import androidx.compose.material.icons.rounded.Inventory2
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.LightMode
+import com.huayu.agent.design.DawnRoundedIcons
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalDrawerSheet
@@ -125,41 +111,41 @@ private enum class AppRoute(
         key = "chat",
         labelResId = R.string.app_nav_chat,
         isPrimaryTab = true,
-        icon = Icons.Outlined.ChatBubbleOutline,
-        selectedIcon = Icons.Rounded.ChatBubble,
+        icon = DawnRoundedIcons.NavChat,
+        selectedIcon = DawnRoundedIcons.NavChatFilled,
     ),
     Automations(
         key = "automations",
         labelResId = R.string.app_nav_automations,
         isPrimaryTab = true,
-        icon = Icons.Outlined.Schedule,
-        selectedIcon = Icons.Rounded.Schedule,
+        icon = DawnRoundedIcons.NavClock,
+        selectedIcon = DawnRoundedIcons.NavClockFilled,
     ),
     Artifacts(
         key = "artifacts",
         labelResId = R.string.app_nav_artifacts,
         isPrimaryTab = true,
-        icon = Icons.Outlined.Inventory2,
-        selectedIcon = Icons.Rounded.Inventory2,
+        icon = DawnRoundedIcons.NavArtifacts,
+        selectedIcon = DawnRoundedIcons.NavArtifactsFilled,
     ),
     Me(
         key = "me",
         labelResId = R.string.app_nav_settings,
         isPrimaryTab = true,
-        icon = Icons.Outlined.PersonOutline,
-        selectedIcon = Icons.Rounded.Person,
+        icon = DawnRoundedIcons.NavPerson,
+        selectedIcon = DawnRoundedIcons.NavPersonFilled,
     ),
     Projects(
         key = "projects",
         labelResId = R.string.app_nav_projects,
         isPrimaryTab = false,
-        icon = Icons.Outlined.FolderOpen,
+        icon = DawnRoundedIcons.Folder,
     ),
     Workers(
         key = "workers",
         labelResId = R.string.app_nav_workers,
         isPrimaryTab = false,
-        icon = Icons.Outlined.Hub,
+        icon = Icons.Rounded.Hub,
     ),
 }
 
@@ -368,7 +354,7 @@ private fun HuayuAgentShell(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = stringResource(R.string.app_browser_close),
                         tint = DawnPalette.textPrimary(),
                         modifier = Modifier.size(19.dp),
@@ -436,7 +422,7 @@ private fun HuayuAgentShell(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Add,
+                                imageVector = DawnRoundedIcons.Plus,
                                 contentDescription = stringResource(R.string.app_action_new_chat),
                                 tint = DawnPalette.textPrimary(),
                                 modifier = Modifier.size(21.dp),
@@ -454,7 +440,7 @@ private fun HuayuAgentShell(
                     onNavigationClick = { scope.launch { drawerState.open() } },
                     trailingAction = {
                         FloatingCircleActionButton(
-                            icon = Icons.Outlined.Add,
+                            icon = DawnRoundedIcons.Plus,
                             contentDescription = stringResource(R.string.app_nav_automations),
                             darkTheme = darkTheme,
                             onClick = { automationCreateNonce++ },
@@ -477,12 +463,12 @@ private fun HuayuAgentShell(
                     title = stringResource(R.string.app_nav_projects),
                     centered = true,
                     floatingControls = true,
-                    navigationIcon = Icons.AutoMirrored.Outlined.ArrowBack,
+                    navigationIcon = Icons.AutoMirrored.Rounded.ArrowBack,
                     navigationContentDescription = stringResource(R.string.app_action_back),
                     onNavigationClick = { currentRoute = lastPrimaryTab },
                     trailingAction = {
                         FloatingCircleActionButton(
-                            icon = Icons.Outlined.CloudDownload,
+                            icon = Icons.Rounded.CloudDownload,
                             contentDescription = stringResource(R.string.app_settings_row_runtime),
                             darkTheme = darkTheme,
                             onClick = { showHyRuntimeSheet = true },
@@ -494,7 +480,7 @@ private fun HuayuAgentShell(
                     title = stringResource(R.string.app_nav_workers),
                     centered = true,
                     floatingControls = true,
-                    navigationIcon = Icons.AutoMirrored.Outlined.ArrowBack,
+                    navigationIcon = Icons.AutoMirrored.Rounded.ArrowBack,
                     navigationContentDescription = stringResource(R.string.app_action_back),
                     onNavigationClick = { currentRoute = lastPrimaryTab },
                 )
@@ -652,7 +638,7 @@ private fun AppDrawerContent(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Icon(
-                    imageVector = Icons.Outlined.KeyboardArrowDown,
+                    imageVector = DawnRoundedIcons.ChevronDown,
                     contentDescription = null,
                     tint = DawnPalette.textSecondary(),
                     modifier = Modifier.size(18.dp),
@@ -687,7 +673,7 @@ private fun AppDrawerContent(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Add,
+                        imageVector = DawnRoundedIcons.Plus,
                         contentDescription = null,
                         tint = DawnPalette.textPrimary(),
                         modifier = Modifier.size(19.dp),
@@ -716,7 +702,7 @@ private fun AppDrawerContent(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Hub,
+                    imageVector = Icons.Rounded.Hub,
                     contentDescription = null,
                     tint = DawnPalette.textPrimary().copy(alpha = 0.85f),
                     modifier = Modifier.size(19.dp),
@@ -753,7 +739,7 @@ private fun AppDrawerContent(
                         softWrap = false,
                     )
                     Icon(
-                        imageVector = Icons.Outlined.KeyboardArrowDown,
+                        imageVector = DawnRoundedIcons.ChevronDown,
                         contentDescription = null,
                         tint = DawnPalette.textMuted(),
                         modifier = Modifier.size(16.dp),
@@ -795,7 +781,7 @@ private fun AppDrawerContent(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = if (darkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                        imageVector = if (darkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
                         contentDescription = stringResource(R.string.app_action_theme),
                         tint = DawnPalette.textPrimary(),
                         modifier = Modifier.size(19.dp),

@@ -30,24 +30,19 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AttachFile
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.FactCheck
-import androidx.compose.material.icons.outlined.Hub
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Key
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.KeyboardArrowUp
-import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material.icons.outlined.PhotoCamera
-import androidx.compose.material.icons.outlined.Psychology
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Tune
+import com.huayu.agent.design.DawnRoundedIcons
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -117,10 +112,10 @@ fun ChatWorkbenchScreen(
     val autoLabel = stringResource(R.string.chat_model_auto)
 
     val quickPrompts = listOf(
-        Icons.Outlined.FactCheck to stringResource(R.string.chat_quick_prompt_plan),
-        Icons.Outlined.Search to stringResource(R.string.chat_quick_prompt_review),
-        Icons.Outlined.Schedule to stringResource(R.string.chat_quick_prompt_status),
-        Icons.Outlined.Description to stringResource(R.string.chat_quick_prompt_docs),
+        DawnRoundedIcons.Plan to stringResource(R.string.chat_quick_prompt_plan),
+        DawnRoundedIcons.Search to stringResource(R.string.chat_quick_prompt_review),
+        DawnRoundedIcons.Tasks to stringResource(R.string.chat_quick_prompt_status),
+        DawnRoundedIcons.Docs to stringResource(R.string.chat_quick_prompt_docs),
     )
 
     val sampleCamera = stringResource(R.string.chat_attach_sample_camera)
@@ -369,7 +364,7 @@ fun ChatWorkbenchScreen(
             leadingSlot = {
                 DawnModelChip(
                     label = activeModelChipLabel,
-                    leadingIcon = Icons.Outlined.Bolt,
+                    leadingIcon = DawnRoundedIcons.Bolt,
                     onClick = { state = state.copy(showModelSheet = true) },
                 )
             },
@@ -517,9 +512,9 @@ private fun UserMessageBubble(item: ChatMessageItem) {
                     )
                     Icon(
                         imageVector = if (expanded) {
-                            Icons.Outlined.KeyboardArrowUp
+                            Icons.Rounded.KeyboardArrowUp
                         } else {
-                            Icons.Outlined.KeyboardArrowDown
+                            DawnRoundedIcons.ChevronDown
                         },
                         contentDescription = null,
                         tint = DawnPalette.textSecondary(),
@@ -558,7 +553,7 @@ private fun AssistantMessageBlock(item: ChatMessageItem) {
                 label = stringResource(R.string.chat_reasoning_title),
                 expanded = reasoningExpanded,
                 onToggle = { reasoningExpanded = !reasoningExpanded },
-                leadingIcon = Icons.Outlined.Psychology,
+                leadingIcon = Icons.Rounded.Psychology,
                 isActive = item.isStreaming,
             ) {
                 Text(
@@ -611,7 +606,7 @@ private fun AssistantMessageBlock(item: ChatMessageItem) {
                     label = stringResource(R.string.chat_process_active),
                     expanded = processExpanded,
                     onToggle = { processExpanded = !processExpanded },
-                    leadingIcon = Icons.Outlined.Hub,
+                    leadingIcon = Icons.Rounded.Hub,
                     isActive = true,
                 ) {
                     DawnToolChecklistCard(items = checklistItems)
@@ -621,7 +616,7 @@ private fun AssistantMessageBlock(item: ChatMessageItem) {
                     label = stringResource(R.string.chat_process_count, item.toolCalls.size),
                     expanded = processExpanded,
                     onToggle = { processExpanded = !processExpanded },
-                    leadingIcon = Icons.Outlined.Hub,
+                    leadingIcon = Icons.Rounded.Hub,
                     isActive = false,
                 ) {
                     DawnToolChecklistCard(items = checklistItems)
@@ -653,7 +648,7 @@ private fun AttachmentChipRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Description,
+                        imageVector = DawnRoundedIcons.Docs,
                         contentDescription = null,
                         tint = DawnPalette.textSecondary(),
                         modifier = Modifier.size(13.dp),
@@ -674,7 +669,7 @@ private fun AttachmentChipRow(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Close,
+                            imageVector = Icons.Rounded.Close,
                             contentDescription = removeDesc,
                             tint = DawnPalette.textMuted(),
                             modifier = Modifier.size(12.dp),
@@ -716,19 +711,19 @@ private fun ComposerExtensionSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 DawnAttachmentTile(
-                    icon = Icons.Outlined.PhotoCamera,
+                    icon = Icons.Rounded.PhotoCamera,
                     label = stringResource(R.string.chat_attach_camera),
                     onClick = onPickCamera,
                     modifier = Modifier.weight(1f),
                 )
                 DawnAttachmentTile(
-                    icon = Icons.Outlined.Image,
+                    icon = Icons.Rounded.Image,
                     label = stringResource(R.string.chat_attach_photo),
                     onClick = onPickPhoto,
                     modifier = Modifier.weight(1f),
                 )
                 DawnAttachmentTile(
-                    icon = Icons.Outlined.AttachFile,
+                    icon = Icons.Rounded.AttachFile,
                     label = stringResource(R.string.chat_attach_file),
                     onClick = onPickFile,
                     modifier = Modifier.weight(1f),
@@ -741,7 +736,7 @@ private fun ComposerExtensionSheet(
                 title = stringResource(R.string.chat_sheet_select_model),
                 leading = {
                     Icon(
-                        imageVector = Icons.Outlined.Tune,
+                        imageVector = Icons.Rounded.Tune,
                         contentDescription = null,
                         tint = DawnPalette.textPrimary(),
                         modifier = Modifier.size(20.dp),
@@ -765,7 +760,7 @@ private fun ComposerExtensionSheet(
                 subtitle = stringResource(R.string.chat_sheet_models_keys_desc),
                 leading = {
                     Icon(
-                        imageVector = Icons.Outlined.Key,
+                        imageVector = Icons.Rounded.Key,
                         contentDescription = null,
                         tint = DawnPalette.textPrimary(),
                         modifier = Modifier.size(20.dp),
@@ -780,7 +775,7 @@ private fun ComposerExtensionSheet(
                 subtitle = stringResource(R.string.chat_sheet_compaction_desc),
                 checked = compactionEnabled,
                 onCheckedChange = onToggleCompaction,
-                leadingIcon = Icons.Outlined.Layers,
+                leadingIcon = Icons.Rounded.Layers,
                 modifier = Modifier.padding(horizontal = DawnSpacing.lg, vertical = 6.dp),
             )
         }
@@ -818,7 +813,7 @@ private fun ModelPickerSheet(
                     subtitle = stringResource(R.string.chat_model_auto_desc),
                     leading = {
                         Icon(
-                            imageVector = Icons.Outlined.AutoAwesome,
+                            imageVector = Icons.Rounded.AutoAwesome,
                             contentDescription = null,
                             tint = if (autoRoute) DawnPalette.textPrimary() else DawnPalette.textSecondary(),
                             modifier = Modifier.size(20.dp),
@@ -827,7 +822,7 @@ private fun ModelPickerSheet(
                     trailing = if (autoRoute) {
                         {
                             Icon(
-                                imageVector = Icons.Outlined.Check,
+                                imageVector = Icons.Rounded.Check,
                                 contentDescription = null,
                                 tint = DawnPalette.textPrimary(),
                                 modifier = Modifier.size(18.dp),
@@ -854,7 +849,7 @@ private fun ModelPickerSheet(
                             trailing = if (isSelected) {
                                 {
                                     Icon(
-                                        imageVector = Icons.Outlined.Check,
+                                        imageVector = Icons.Rounded.Check,
                                         contentDescription = null,
                                         tint = DawnPalette.textPrimary(),
                                         modifier = Modifier.size(18.dp),
@@ -875,7 +870,7 @@ private fun ModelPickerSheet(
                     title = stringResource(R.string.chat_model_manage_keys),
                     leading = {
                         Icon(
-                            imageVector = Icons.Outlined.Key,
+                            imageVector = Icons.Rounded.Key,
                             contentDescription = null,
                             tint = DawnPalette.textPrimary(),
                             modifier = Modifier.size(19.dp),

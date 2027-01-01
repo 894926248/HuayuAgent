@@ -38,11 +38,11 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -376,7 +376,7 @@ fun DawnTextField(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = if (passwordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                            imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                             contentDescription = if (passwordVisible) hidePwdDesc else showPwdDesc,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(17.dp),
@@ -391,7 +391,7 @@ fun DawnTextField(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Close,
+                            imageVector = Icons.Rounded.Close,
                             contentDescription = clearDesc,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                             modifier = Modifier.size(15.dp),
@@ -508,7 +508,7 @@ fun DawnActionButton(
 
                     is DawnButtonState.Success -> {
                         Icon(
-                            imageVector = Icons.Outlined.Check,
+                            imageVector = Icons.Rounded.Check,
                             contentDescription = null,
                             tint = fgColor,
                             modifier = Modifier.size(16.dp),
@@ -524,7 +524,7 @@ fun DawnActionButton(
 
                     is DawnButtonState.Error -> {
                         Icon(
-                            imageVector = Icons.Outlined.ErrorOutline,
+                            imageVector = Icons.Rounded.ErrorOutline,
                             contentDescription = null,
                             tint = fgColor,
                             modifier = Modifier.size(16.dp),
@@ -817,7 +817,7 @@ fun DawnInlineErrorBanner(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(
-                imageVector = Icons.Outlined.ErrorOutline,
+                imageVector = Icons.Rounded.ErrorOutline,
                 contentDescription = errorIconDesc,
                 tint = errorFg,
                 modifier = Modifier.size(17.dp),
@@ -853,7 +853,7 @@ fun DawnInlineErrorBanner(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Close,
+                        imageVector = Icons.Rounded.Close,
                         contentDescription = null,
                         tint = errorFg.copy(alpha = 0.8f),
                         modifier = Modifier.size(14.dp),

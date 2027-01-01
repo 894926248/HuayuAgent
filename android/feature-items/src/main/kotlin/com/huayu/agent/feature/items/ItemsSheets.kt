@@ -13,9 +13,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.RestartAlt
+import com.huayu.agent.design.DawnRoundedIcons
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -64,7 +64,7 @@ internal fun CreateProjectDialog(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.items_projects_create),
         confirmLabel = stringResource(R.string.items_projects_create_confirm),
-        icon = Icons.Outlined.FolderOpen,
+        icon = DawnRoundedIcons.Folder,
         errorMessage = errorMsg,
         onConfirm = {
             if (name.trim().isEmpty() || !isSafeWorkspacePath(path)) {
@@ -384,12 +384,12 @@ internal fun TemplateSlotSheet(
             ) {
                 DawnGhostButton(
                     text = stringResource(R.string.items_template_reset),
-                    icon = Icons.Outlined.RestartAlt,
+                    icon = Icons.Rounded.RestartAlt,
                     onClick = onReset,
                 )
                 DawnActionButton(
                     text = stringResource(R.string.items_template_autofill),
-                    icon = Icons.Outlined.AutoAwesome,
+                    icon = Icons.Rounded.AutoAwesome,
                     modifier = Modifier.weight(1f),
                     onClick = onAutoFill,
                 )

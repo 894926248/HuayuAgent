@@ -21,13 +21,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.Key
-import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material.icons.outlined.Route
-import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -104,7 +104,7 @@ fun KeyPoolSettingsSheet(
                     subtitle = stringResource(R.string.chat_key_pool_auto_rotate_desc),
                     checked = policy.autoRotateOn429,
                     onCheckedChange = { onPolicyChange(policy.copy(autoRotateOn429 = it)) },
-                    leadingIcon = Icons.Outlined.Sync,
+                    leadingIcon = Icons.Rounded.Sync,
                     modifier = Modifier.padding(horizontal = DawnSpacing.lg, vertical = 8.dp),
                 )
                 DawnGroupDivider()
@@ -113,7 +113,7 @@ fun KeyPoolSettingsSheet(
                     subtitle = stringResource(R.string.chat_key_pool_channel_fallback_desc),
                     checked = policy.enableChannelFallback,
                     onCheckedChange = { onPolicyChange(policy.copy(enableChannelFallback = it)) },
-                    leadingIcon = Icons.Outlined.Route,
+                    leadingIcon = Icons.Rounded.Route,
                     modifier = Modifier.padding(horizontal = DawnSpacing.lg, vertical = 8.dp),
                 )
                 DawnGroupDivider()
@@ -122,7 +122,7 @@ fun KeyPoolSettingsSheet(
                     subtitle = stringResource(R.string.chat_key_pool_compaction_desc),
                     checked = policy.sweetSpotCompactionEnabled,
                     onCheckedChange = { onPolicyChange(policy.copy(sweetSpotCompactionEnabled = it)) },
-                    leadingIcon = Icons.Outlined.Layers,
+                    leadingIcon = Icons.Rounded.Layers,
                     modifier = Modifier.padding(horizontal = DawnSpacing.lg, vertical = 8.dp),
                 )
             }
@@ -177,7 +177,7 @@ fun KeyPoolSettingsSheet(
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Outlined.DeleteOutline,
+                                            imageVector = Icons.Rounded.DeleteOutline,
                                             contentDescription = stringResource(R.string.chat_key_pool_delete),
                                             tint = DawnPalette.errorFg(),
                                             modifier = Modifier.size(18.dp),
@@ -196,7 +196,7 @@ fun KeyPoolSettingsSheet(
                     title = stringResource(R.string.chat_key_pool_add_toggle),
                     leading = {
                         Icon(
-                            imageVector = if (addExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.Add,
+                            imageVector = if (addExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.Add,
                             contentDescription = null,
                             tint = DawnPalette.accent(),
                             modifier = Modifier.size(20.dp),
@@ -278,7 +278,7 @@ fun KeyPoolSettingsSheet(
                         DawnActionButton(
                             text = stringResource(R.string.chat_key_pool_add_action),
                             state = saveState,
-                            icon = Icons.Outlined.Key,
+                            icon = Icons.Rounded.Key,
                             modifier = Modifier.fillMaxWidth(),
                             onClick = {
                                 val safeChannel = channel.trim().ifBlank { "openai" }

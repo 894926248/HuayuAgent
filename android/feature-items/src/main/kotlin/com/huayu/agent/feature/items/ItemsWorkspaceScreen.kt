@@ -25,21 +25,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Architecture
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.BugReport
-import androidx.compose.material.icons.outlined.CheckBox
-import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.FactCheck
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.HelpOutline
-import androidx.compose.material.icons.outlined.RadioButtonUnchecked
-import androidx.compose.material.icons.outlined.RestartAlt
-import androidx.compose.material.icons.outlined.TaskAlt
-import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.rounded.Architecture
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.CheckBox
+import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.FactCheck
+import androidx.compose.material.icons.rounded.HelpOutline
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.TaskAlt
+import androidx.compose.material.icons.rounded.Translate
+import com.huayu.agent.design.DawnRoundedIcons
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -484,7 +483,7 @@ private fun ProjectsTabContent(
                 )
                 SoftActionPill(
                     text = stringResource(R.string.items_projects_create),
-                    icon = Icons.Outlined.Add,
+                    icon = DawnRoundedIcons.Plus,
                     onClick = onCreateClick,
                 )
             }
@@ -493,13 +492,13 @@ private fun ProjectsTabContent(
         if (projects.isEmpty()) {
             item(key = "projects_empty") {
                 DawnEmptyState(
-                    icon = Icons.Outlined.FolderOpen,
+                    icon = DawnRoundedIcons.Folder,
                     title = stringResource(R.string.items_projects_empty_title),
                     subtitle = stringResource(R.string.items_projects_empty_subtitle),
                 ) {
                     DawnActionButton(
                         text = stringResource(R.string.items_projects_create),
-                        icon = Icons.Outlined.Add,
+                        icon = DawnRoundedIcons.Plus,
                         onClick = onCreateClick,
                     )
                 }
@@ -515,7 +514,7 @@ private fun ProjectsTabContent(
                             subtitle = shortWorkspacePath(proj.workspacePath),
                             leading = {
                                 Icon(
-                                    imageVector = Icons.Outlined.FolderOpen,
+                                    imageVector = DawnRoundedIcons.Folder,
                                     contentDescription = null,
                                     tint = DawnPalette.textPrimary().copy(alpha = 0.85f),
                                     modifier = Modifier.size(20.dp),
@@ -622,12 +621,12 @@ private fun TemplatesTabContent(
                 )
                 SoftActionPill(
                     text = stringResource(R.string.items_template_reset),
-                    icon = Icons.Outlined.RestartAlt,
+                    icon = Icons.Rounded.RestartAlt,
                     onClick = onReset,
                 )
                 SoftActionPill(
                     text = stringResource(R.string.items_template_autofill),
-                    icon = Icons.Outlined.AutoAwesome,
+                    icon = Icons.Rounded.AutoAwesome,
                     onClick = onAutoFill,
                 )
             }
@@ -681,7 +680,7 @@ private fun TemplatesTabContent(
         if (filtered.isEmpty()) {
             item(key = "template_empty") {
                 DawnEmptyState(
-                    icon = Icons.Outlined.AutoAwesome,
+                    icon = Icons.Rounded.AutoAwesome,
                     title = stringResource(R.string.items_template_empty_title),
                 )
             }
@@ -850,7 +849,7 @@ private fun TasksTabContent(
                     text = stringResource(
                         if (showBilingual) R.string.items_task_show_bilingual else R.string.items_task_single_language,
                     ),
-                    icon = Icons.Outlined.Translate,
+                    icon = Icons.Rounded.Translate,
                     onClick = onToggleBilingual,
                 )
             }
@@ -859,7 +858,7 @@ private fun TasksTabContent(
         if (tasks.isEmpty()) {
             item(key = "tasks_empty") {
                 DawnEmptyState(
-                    icon = Icons.Outlined.TaskAlt,
+                    icon = Icons.Rounded.TaskAlt,
                     title = stringResource(R.string.items_task_empty_title),
                 )
             }
@@ -916,9 +915,9 @@ private fun TasksTabContent(
                         ) {
                             Icon(
                                 imageVector = if (todo.done) {
-                                    Icons.Outlined.CheckBox
+                                    Icons.Rounded.CheckBox
                                 } else {
-                                    Icons.Outlined.CheckBoxOutlineBlank
+                                    Icons.Rounded.CheckBoxOutlineBlank
                                 },
                                 contentDescription = null,
                                 tint = if (todo.done) DawnPalette.textPrimary().copy(alpha = 0.85f) else DawnPalette.textMuted(),
@@ -1014,7 +1013,7 @@ private fun DecisionsTabContent(
             contentAlignment = Alignment.Center,
         ) {
             DawnEmptyState(
-                icon = Icons.Outlined.CheckCircle,
+                icon = Icons.Rounded.CheckCircle,
                 title = stringResource(R.string.items_empty_decisions_title),
                 subtitle = stringResource(R.string.items_empty_decisions_subtitle),
             )
@@ -1060,7 +1059,7 @@ private fun NeedsYouDecisionCard(
             horizontalArrangement = Arrangement.spacedBy(DawnSpacing.sm),
         ) {
             Icon(
-                imageVector = Icons.Outlined.HelpOutline,
+                imageVector = Icons.Rounded.HelpOutline,
                 contentDescription = null,
                 tint = DawnPalette.textSecondary(),
                 modifier = Modifier.size(20.dp),
@@ -1117,10 +1116,10 @@ private fun NeedsYouDecisionCard(
                     val checked = selectedMap[opt.id] == true
                     val optLabel = opt.labelResId?.let { stringResource(it) } ?: opt.label
                     val icon = when {
-                        q.multiSelect && checked -> Icons.Outlined.CheckBox
-                        q.multiSelect -> Icons.Outlined.CheckBoxOutlineBlank
-                        checked -> Icons.Outlined.CheckCircle
-                        else -> Icons.Outlined.RadioButtonUnchecked
+                        q.multiSelect && checked -> Icons.Rounded.CheckBox
+                        q.multiSelect -> Icons.Rounded.CheckBoxOutlineBlank
+                        checked -> Icons.Rounded.CheckCircle
+                        else -> Icons.Rounded.RadioButtonUnchecked
                     }
 
                     Row(
@@ -1286,10 +1285,10 @@ private fun templateVisual(slotId: String): TemplateVisual {
     val neutralTint = DawnPalette.textPrimary().copy(alpha = 0.85f)
     val neutralContainer = Color.Transparent
     val icon = when (slotId) {
-        "planner" -> Icons.Outlined.Architecture
-        "coder" -> Icons.Outlined.Code
-        "reviewer" -> Icons.Outlined.FactCheck
-        else -> Icons.Outlined.BugReport
+        "planner" -> Icons.Rounded.Architecture
+        "coder" -> Icons.Rounded.Code
+        "reviewer" -> Icons.Rounded.FactCheck
+        else -> Icons.Rounded.BugReport
     }
     return TemplateVisual(
         icon = icon,
