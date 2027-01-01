@@ -14,6 +14,7 @@
     <string name="hy_browser_action_close_tab">Close tab</string>
     <string name="hy_browser_action_resume">Resume agent</string>
     <string name="hy_browser_action_hide">Hide view</string>
+    <string name="hy_browser_action_more">More</string>
     <string name="hy_browser_headless_title">Headless session active</string>
     <string name="hy_browser_headless_subtitle">Running off-screen with the shared cookie pool. Switch to Headed to inspect or take over.</string>
     <string name="hy_browser_needs_you_login">Sign-in required. Complete login directly in the browser, then resume.</string>
