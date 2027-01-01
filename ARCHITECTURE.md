@@ -107,18 +107,19 @@ sequenceDiagram
     participant STORE as redb + JSONL (L2)
 
     UI->>RPC: chat.send(idempotencyKey, payload)
-    RPC->>STORE: append RunCreated + UserMessage (fsync 批次)
+    RPC->>STORE: WAL 先刷盘 (batch_seq/BatchCommit) -> redb 单事务原子提交 (投影+水位+幂等)
     RPC->>CHAT: 驱动 Turn 状态机 (上下文裁剪 + Skills 注入)
     CHAT->>PROV: SSE 流请求 (rustls TLS 1.3 + CredentialRef)
-    PROV-->>CHAT: 增量文本 / 推理块 / ToolCall 请求
+    PROV-->>CHAT: 增量文本 / 推理块 / (可选) ToolCall 请求
     CHAT-->>STORE: 追加 delta / checkpoint 事件
     STORE-->>UI: 推送 EventCursor 增量流
     opt 触发 ToolCall
         CHAT->>MCP: 调用外部工具 (超时 / 取消透传)
         MCP-->>CHAT: 工具结果 (截断限流)
+        CHAT-->>STORE: 当前 Turn Completed，开启下一 Turn
         CHAT->>PROV: 续写下一 Turn (4xx 零重试)
     end
-    CHAT-->>STORE: TurnCompleted / RunCompleted
+    CHAT-->>STORE: Streaming -> Completed / Running -> Completed (纯文本直达终态)
 ```
 
 ### 4.2 编排与决策挂起（Item / Needs you）
@@ -149,7 +150,7 @@ sequenceDiagram
 ## 5. 系统不变量（Invariants）
 
 1. **零 SQLite 与零 WorkManager**：全仓源码、锁文件、Gradle 依赖与运行时快照零 SQLite、零 Room、零 WorkManager；`redb` + JSONL 为唯一持久层。
-2. **EventSeq 严格单调 & `InBatch < BatchEnd` 全序**：同一作用域内的 JSONL 追加日志序号单调递增且与 `EventCursor` 闭环校验；重启后若尾部存在未完整写入帧，自动截断至最后一个 CRC 有效帧并重放重建 `redb` 投影（绝不静默丢已确认提交）。
+2. **EventSeq 严格单调、跨介质原子追平 & `InBatch < BatchEnd` 全序**：同一作用域内的 JSONL 追加日志经 `batch_seq` / `commit_marker`（`BatchCommit`）/ `idempotency_key` / `request_digest` 先行 `sync_data()` 落盘，再于单个 `redb::WriteTransaction` 内原子更新投影、水位与 `idempotency` 记录。重启开放业务 RPC 前必须通过追平门禁：半批无 `BatchCommit` 截断丢弃，已落盘未投影完整批按序幂等重放，保证重试确定性回放或报 `409 IDEMPOTENCY_CONFLICT`。
 3. **`OpenExisting` 防静默毁库**：常规启动打开 `redb` 仅使用 `OpenExisting`；版本不兼容或文件损坏时返回结构化 `ProblemDetails` 触发显式恢复流程，严禁静默删库重建。
 4. **确定性 4xx 零重试**：模型或 MCP 返回 `400 / 401 / 403 / 404 / 422` 等确定性客户端错误时立即终止重试并上报可理解动作指引；仅对网络抖动、`429`（遵循 `Retry-After`）与 `5xx` 执行有限指数退避。
 5. **零跨 `.await` 持同步锁 & 零全局大锁**：禁止在 `async` 挂起点持有 `std::sync::Mutex` / `RwLock` 或 `redb` 事务句柄；读写分离按域分片或经 actor/channel 串行化。

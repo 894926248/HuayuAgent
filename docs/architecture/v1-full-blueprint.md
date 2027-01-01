@@ -124,28 +124,48 @@ pub struct ProblemDetails {
   - `EventSeq(u64)`：单作用域严格单调递增。
   - `BatchPosition`：`InBatch(u64) | BatchEnd`，枚举声明保证 `InBatch(u64::MAX) < BatchEnd`。
   - `EventCursor { scope_id, stream_incarnation, commit_seq, batch_pos }`。
-- **核心穷尽状态机**：
-  - `RunState`：`Pending -> Running -> AwaitingDecision -> Running | Completed | Failed | Cancelled`（终态不可逆）。
-  - `TurnState`：`Prepared -> Streaming -> WaitingTools -> Completed | Failed | Cancelled`。
-  - `ToolCallState`：`Requested -> Dispatching -> Succeeded | Failed | TimedOut | Cancelled`。
-  - `ItemState`：`Draft -> Queued -> Running -> Blocked -> AwaitingDecision -> Done | Failed | Cancelled`。
+- **核心穷尽状态机（含直通终态，禁缺失合法终止边）**：
+  - `RunState`（终态不可逆：`Completed | Failed | Cancelled`）：
+    - `Pending -> Running | Cancelled`
+    - `Running -> AwaitingDecision | Completed | Failed | Cancelled`（纯文本无工具/无决策请求直接 `Running -> Completed`）
+    - `AwaitingDecision -> Running | Failed | Cancelled`
+  - `TurnState`（终态不可逆：`Completed | Failed | Cancelled`）：
+    - `Prepared -> Streaming | Failed | Cancelled`
+    - `Streaming -> WaitingTools | Completed | Failed | Cancelled`（无 Tool Call 纯文本 SSE 直接 `Streaming -> Completed`）
+    - `WaitingTools -> Completed | Failed | Cancelled`（工具结果落盘后本 Turn 结束，由后续新 Turn 承载 `Prepared -> Streaming -> Completed`）
+  - `ToolCallState`：`Requested -> Dispatching | Cancelled`、`Dispatching -> Succeeded | Failed | TimedOut | Cancelled`（终态不可逆）。
+  - `ItemState`（终态不可逆：`Done | Failed | Cancelled`）：
+    - `Draft -> Queued | Cancelled`、`Queued -> Running | Cancelled`
+    - `Running -> Blocked | AwaitingDecision | Done | Failed | Cancelled`
+    - `Blocked -> Queued | Running | Failed | Cancelled`、`AwaitingDecision -> Running | Failed | Cancelled`
   - `DecisionState`：`Open -> Answered | Expired | Cancelled`（支持单选 `SingleChoice`、多选 `MultiChoice`、推荐项标注 `recommended_option_id`、自定义输入 `allow_custom_text`）。
-  - `WorkerState`：`Spawning -> Running -> WaitingParent | Stopping -> Completed | Failed | Cancelled`。
+  - `WorkerState`（终态不可逆：`Completed | Failed | Cancelled`）：
+    - `Spawning -> Running | Failed | Cancelled`、`Running -> WaitingParent | Stopping | Completed | Failed | Cancelled`
+    - `WaitingParent -> Running | Stopping | Cancelled`、`Stopping -> Completed | Failed | Cancelled`
   - `AutomationState`：`Enabled | Paused | CompletedOnce | ErrorLatched`（`--once` 触发成功后自动转 `CompletedOnce`）。
   - `GracefulStopStage`：`StopAcceptingNewWork -> DrainInflight -> FlushCheckpoints -> Stopped`。
 
-- **事件信封（JSONL 单行真源）**：
+- **事件信封与批次提交元数据（JSONL 单行 WAL 真源）**：
 ```rust
+pub enum CommitMarker {
+    Intermediate, // 同批中间帧，单独存在视为未提交
+    BatchCommit,  // 同批末帧，整批 CRC 完整且出现此标记才可重放/投影
+}
+
 pub struct EventEnvelope {
-    pub schema_version: u16,      // 初始为 1（Expand-Contract 只增可选字段）
+    pub schema_version: u16,                 // 初始为 1（Expand-Contract 只增可选字段）
     pub scope_id: String,
     pub stream_incarnation: u64,
-    pub seq: EventSeq,
-    pub batch_pos: BatchPosition,
+    pub batch_seq: u64,                      // 单作用域严格单调批次号（同批多帧共享）
+    pub seq: EventSeq,                       // 单作用域严格单调事件序号
+    pub batch_pos: BatchPosition,            // InBatch(0..k) | BatchEnd
+    pub commit_marker: CommitMarker,         // 仅末帧 BatchEnd 置 BatchCommit
+    pub idempotency_key: Option<IdempotencyKey>, // 变更入口批次携带，支撑崩溃追平关联
+    pub request_digest: Option<RequestDigest>,   // SHA-256 请求摘要，防同键异参冲突
     pub ts_ms: i64,
-    pub event_type: String,       // 如 "run.created", "chat.delta", "decision.requested"
-    pub payload: EventPayload,    // tagged enum，按业务域强类型序列化
-    pub crc32: u32,               // 校验前序规范化 JSON 字节
+    pub event_type: String,                  // 如 "run.created", "chat.delta", "decision.requested"
+    pub payload: EventPayload,               // tagged enum，按业务域强类型序列化
+    pub crc32: u32,                          // 校验前序规范化 JSON 字节
 }
 ```
 
@@ -197,6 +217,26 @@ pub struct EventEnvelope {
 - **按作用域分片的事件 Writer**：每个活跃 `ChatId`/`WorkerId` 独占独立 JSONL writer handle，互不阻塞。
 - **按 Run 独立的运行器**：每个活跃 `Run` 拥有独立 Tokio task 与 `CancellationToken`，仅通过有界 `broadcast` / `mpsc` 通知上层，**严禁引入全局单一 `Arc<Mutex<AppState>>`**。
 - **锁序约束**：若极少数纯内存注册表需同时读写多表（如级联取消树构建），固定按 `ScopeRegistry -> WorkerTree -> WakeLockCounter` 单向加锁，微秒内释放。
+
+### 3.4 跨介质提交与崩溃恢复协议（JSONL WAL ↔ `redb`）
+
+为防止「`RunCreated + UserMessage` 已刷入 JSONL 但 `redb` `idempotency` 未提交前崩溃」导致重试无法关联或重复创建，强制执行以下两步提交与启动追平门禁：
+
+1. **Step 1 — JSONL WAL 批次先行落盘**：
+   - 同一次变更产生的所有事件（例如 `RunCreated` + `UserMessage` + `TurnPrepared`）归属同一个 `batch_seq`；中间帧标记 `commit_marker = Intermediate`，末帧（`BatchEnd`）标记 `commit_marker = BatchCommit`，变更入口批次携带 `idempotency_key` 与 `request_digest`。
+   - 作用域 Writer 追加整批帧后执行一次 `sync_data()`，确认整批 `crc32` 字节完整落盘。
+2. **Step 2 — `redb` 单事务原子提交（投影 + 水位 + 幂等）**：
+   - 单写者 Actor 在**同一个 `redb::WriteTransaction`** 内原子更新：
+     1. 业务投影表（如 `chats`、`runs`、`items`、`decisions`、`workers`）；
+     2. `event_cursors` 水位（`scope_id -> { stream_incarnation, commit_batch_seq, last_seq, jsonl_offset }`）；
+     3. `idempotency` 裁决记录（`(plane, key_hash) -> Committed { request_digest, commit_batch_seq, result_ref }`）。
+   - 仅当 `tx.commit()` 成功后，`core-rpc` 才向调用方返回成功确认并向 `EventStreamListener` 推送该批事件。
+3. **启动追平门禁（Startup Replay Gate）**：
+   - 进程启动执行 `OpenExisting` 后、**开放任何业务 RPC 前**，必须完成全部作用域的 WAL 追平扫描：
+     - 校验各段尾部 `crc32`，发现半写行或无 `BatchCommit` 结束标记的残批时，将坏尾字节备份至 `.corrupt-tail` 后截断丢弃（视为事务未提交）。
+     - 对比 JSONL 中 `batch_seq > redb.event_cursors.commit_batch_seq` 且末帧含 `commit_marker == BatchCommit` 的完整批次，按 `batch_seq` 升序幂等重放，**每批仍在单一 `WriteTransaction` 内原子补齐投影、水位与 `idempotency` 记录**。
+   - 追平完成前，`core-rpc` 拒绝一切业务读写请求（仅放行诊断态 `system.state`，状态标记 `Recovering`）；若遇到 Schema 不兼容或不可恢复损坏，显式返回 `STORAGE_SCHEMA_MISMATCH` / `STORAGE_CORRUPTED`，严禁静默删库。
+4. **重试确定性保证**：崩溃重启追平完毕后，任何携带原 `idempotency_key` 的重试必然命中 `idempotency` 表——`request_digest` 相同则幂等回放原 `RunId`/结果；摘要不同则确定性返回 `409 IDEMPOTENCY_CONFLICT`。
 
 ---
 
@@ -309,7 +349,7 @@ impl HuayuAgentEngine {
 | :--- | :--- | :--- |
 | `app` | 全部 `feature-*` + `platform-*` + `design-dawn` + `core-bridge` + `debug-api` | `Application` 初始化、单 Activity Compose 导航、`zh-CN`/`en-US` 资源与主题装配 |
 | `design-dawn` | 无业务依赖 | `DawnPalette`、`DawnTypography`、`DawnControls.kt`、`DawnTopBarControls.kt`、`DawnOverlayControls.kt`（对齐 HuayuOS 风格，禁 AI 深蓝黑套娃） |
-| `core-bridge` | `uniffi.huayu_agent_core` + `libhuayu_agent_core.so` | 封装 `CoreRpcClient`、事件 `Flow`、Android Keystore AES-GCM `SecretStore`（零明文落盘） |
+| `core-bridge` | 契约层无业务依赖；运行时层绑定 `uniffi.huayu_agent_core` + `libhuayu_agent_core.so` | 分两子包解耦：`contracts/`（Wave 1 交付 `CoreRpcClient`、`HostBridgePort`、`SecretStore`、`AlarmSchedulerPort`、`WakeLockPort`、`ExternalBridgePort` 契约桩，零 `.so` 依赖）与 `runtime/` + `uniffi/` + `jniLibs/`（Wave 3 交付真实绑定与 Android Keystore AES-GCM 实现） |
 | `feature-chat` | `design-dawn`, `core-bridge` | 多模型流式对话、推理块折叠、附件选择、Tool Loop 卡片、取消/重试 |
 | `feature-items` | `design-dawn`, `core-bridge` | `Bot` / `Chat` 列表、`Item` 任务卡状态机、`Needs you` 多题单选/多选/推荐/自定义决策卡 |
 | `feature-workers` | `design-dawn`, `core-bridge` | 子代理并发视图、独立上下文抽屉、消息时间线、级联取消确认 |
@@ -352,28 +392,28 @@ impl HuayuAgentEngine {
 | 切片 | `owned_paths` | 前置 | 验收门禁 | 推荐轨道 |
 | :--- | :--- | :--- | :--- | :--- |
 | **W1-A 根 Workspace 与 CI 门禁** | `Cargo.toml`, `deny.toml`, `scripts/ci/*` | 无 | `check_no_sqlite.py` / `check_no_gpl.py` / `check_dag_boundaries.py` 自测 exit 0 | `Helium` |
-| **W1-B L0 共享契约脊柱** | `crates/types/*`, `crates/events/*`, `crates/ports/*` | W1-A | `#![forbid(unsafe_code)]` 编译通过 + 状态机转移单测 + `ProblemDetails` 脱敏/禁 426 单测 | `6.3 med` 内核 |
-| **W1-C `redb` + JSONL 存储引擎** | `crates/storage/*` | W1-B | `OpenExisting` 拒绝未知版本 + CRC 半写尾恢复 + 幂等回放单测 + 零 SQLite 扫描 | `6.3 med` 内核 |
-| **W1-D Android 骨架与 `design-dawn`** | `android/settings.gradle.kts`, `android/build.gradle.kts`, `android/design-dawn/*` | 无 | `compileDebugKotlin` exit 0 + `check_no_sqlite.py` Android 范围通过 + 双语资源基线 | `Helium` 并行 |
+| **W1-B L0 共享契约脊柱** | `crates/types/*`, `crates/events/*`, `crates/ports/*` | W1-A | `#![forbid(unsafe_code)]` 编译通过 + 穷尽状态机单测（含 `Running->Completed`、`Streaming->Completed`、`Failed`、`Cancelled` 直达边）+ `ProblemDetails` 脱敏/禁 426 单测 | `6.3 med` 内核 |
+| **W1-C `redb` + JSONL 存储引擎** | `crates/storage/*` | W1-B | `OpenExisting` 拒绝未知版本 + **跨介质崩溃恢复单测（WAL `BatchCommit` 已刷盘而 `redb` 未提交重启追平后，同 `idempotency_key` 确定性回放原 `RunId`、异参报 `409`、半批无 `BatchCommit` 截断丢弃、追平前拒收业务 RPC）** + 零 SQLite 扫描 | `6.3 med` 内核 |
+| **W1-D Android 骨架、`design-dawn` 与 `core-bridge` 契约桩** | `android/settings.gradle.kts`, `android/build.gradle.kts`, `android/design-dawn/*`, `android/core-bridge/build.gradle.kts`, `android/core-bridge/src/main/kotlin/com/huayu/agent/bridge/contracts/*` | 无 | `compileDebugKotlin` exit 0（零 `.so` 依赖）+ `check_no_sqlite.py` Android 范围通过 + 双语资源基线 | `Helium` 并行 |
 
 ### Wave 2：6 大领域核与 L2 适配器（高并发横向展开）
 
 | 切片 | `owned_paths` | 前置 | 验收门禁 | 推荐轨道 |
 | :--- | :--- | :--- | :--- | :--- |
-| **W2-A 多模型 SSE 与对话核** | `crates/providers/*`, `crates/chat/*` | W1-B | Loopback SSE 集成测试 + 上下文裁剪工具配对保护 + **4xx 零重试**断言 | `6.3 med` 内核 |
+| **W2-A 多模型 SSE 与对话核** | `crates/providers/*`, `crates/chat/*` | W1-B | Loopback SSE 集成测试（**必含无 Tool Call 纯文本 SSE `Prepared -> Streaming -> Completed` 与 `Pending -> Running -> Completed` 端到端闭环断言**）+ 上下文裁剪工具配对保护 + **4xx 零重试**断言 | `6.3 med` 内核 |
 | **W2-B 编排原语核** | `crates/orchestration/*` | W1-B | `Bot/Chat/Item/Decision` 全状态机转移 + 多题单选/多选/推荐/自定义 + 幂等冲突单测 | `6.3 med` 内核 |
 | **W2-C 异步子代理调度核** | `crates/workers/*` | W1-B | 并发槽位背压 + 有界邮箱唤醒 + 级联取消树无残留单测 | `6.3 med` 内核 |
 | **W2-D 自动化调度核** | `crates/automations/*` | W1-B | Cron 解析 + `--once` 完成后转 `CompletedOnce` + 去重与退避单测 | `Helium` 并行 |
 | **W2-E 产物与 Skills 核** | `crates/artifacts/*`, `crates/skills/*` | W1-B | `..`/软链逃逸拦截 + Diff/索引 + Markdown Frontmatter 解析单测 | `Helium` 并行 |
 | **W2-F MCP Client 适配器** | `crates/mcp/*` | W1-B | Loopback JSON-RPC 2.0 握手 + 工具目录缓存 + 超时/取消/输出限流单测 | `Helium` 并行 |
-| **W2-G Android 外置薄桥与保活** | `android/platform-keepalive/*`, `android/platform-shizuku/*`, `android/platform-termux/*` | W1-D | `specialUse` FGS + 引用计数 WakeLock 成对释放 + `AlarmManager` 降级 + 零 `WorkManager` | `Helium` 并行 |
+| **W2-G Android 外置薄桥与保活** | `android/platform-keepalive/*`, `android/platform-shizuku/*`, `android/platform-termux/*` | W1-D（仅依赖 `core-bridge/contracts` 桩，无 `.so` 环依赖） | `specialUse` FGS + 引用计数 WakeLock 成对释放 + `AlarmManager` 降级 + 零 `WorkManager` + 洁净工作树独立编译通过 | `Helium` 并行 |
 
 ### Wave 3：协议门面、FFI、UI 装配与无头验收闭环
 
 | 切片 | `owned_paths` | 前置 | 验收门禁 | 推荐轨道 |
 | :--- | :--- | :--- | :--- | :--- |
 | **W3-A `core-rpc` 唯一门面** | `crates/rpc/*` | W1-C, W2-A~F | 全部方法表端到端单测 + `AuthzPlane` 越权拦截 + Golden Schema 快照 | `6.3 med` 内核 |
-| **W3-B UniFFI + 构建脚本** | `crates/ffi/*`, `scripts/build-rust-android.ps1`, `android/core-bridge/*` | W3-A | `.so` AArch64 `0x4000` 对齐 + 仅 `libdl/libm/libc` + Kotlin 绑定编译通过 | `6.3 med` 内核 |
+| **W3-B UniFFI + 构建脚本 + `core-bridge` 运行时实现** | `crates/ffi/*`, `scripts/build-rust-android.ps1`, `android/core-bridge/src/main/jniLibs/*`, `android/core-bridge/src/main/java/uniffi/*`, `android/core-bridge/src/main/kotlin/com/huayu/agent/bridge/runtime/*` | W3-A, W1-D | `.so` AArch64 `0x4000` 对齐 + 仅 `libdl/libm/libc` + Kotlin 绑定与 `W1-D` 契约实现编译通过 | `6.3 med` 内核 |
 | **W3-C Android 业务特性 UI** | `android/app/*`, `android/feature-chat/*`, `android/feature-items/*`, `android/feature-workers/*`, `android/feature-automations/*`, `android/feature-artifacts/*` | W3-B, W2-G | 零硬编码文案（`zh-CN`/`en-US`）+ `DawnUI` 实窗截图视觉验收通过 | `Helium` 并行 |
 | **W3-D `debug-api` 与真机 Bench** | `android/debug-api/*`, `scripts/huayu_agent_ctl.py`, `scripts/huayu_agent_bench.py` | W3-B | Release 五击+凭据门禁单测 + 7 个标准场景跑通 + 120Hz `FrameMetrics` 归因落档 | `6.3 med` 内核 |
 
