@@ -11,4 +11,13 @@
     <string name="dawn_password_show">显示密码</string>
     <string name="dawn_password_hide">隐藏密码</string>
     <string name="dawn_error_icon_desc">错误</string>
+    <string name="dawn_action_menu">菜单</string>
+    <string name="dawn_action_back">返回</string>
+    <string name="dawn_action_send">发送</string>
+    <string name="dawn_action_stop">停止</string>
+    <string name="dawn_action_attach">添加附件</string>
+    <string name="dawn_action_switch_project">切换项目</string>
+    <string name="dawn_action_expand">展开</string>
+    <string name="dawn_action_collapse">收起</string>
+    <string name="dawn_search_placeholder">搜索</string>
 </resources>

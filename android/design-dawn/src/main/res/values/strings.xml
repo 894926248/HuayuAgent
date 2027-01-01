@@ -11,4 +11,13 @@
     <string name="dawn_password_show">Show password</string>
     <string name="dawn_password_hide">Hide password</string>
     <string name="dawn_error_icon_desc">Error</string>
+    <string name="dawn_action_menu">Menu</string>
+    <string name="dawn_action_back">Back</string>
+    <string name="dawn_action_send">Send</string>
+    <string name="dawn_action_stop">Stop</string>
+    <string name="dawn_action_attach">Attach</string>
+    <string name="dawn_action_switch_project">Switch project</string>
+    <string name="dawn_action_expand">Expand</string>
+    <string name="dawn_action_collapse">Collapse</string>
+    <string name="dawn_search_placeholder">Search</string>
 </resources>

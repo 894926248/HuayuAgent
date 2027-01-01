@@ -92,11 +92,65 @@ object DawnTextStyles {
         lineHeight = 18.sp,
         fontWeight = FontWeight.Normal,
     )
+
+    val pageTitle: TextStyle = TextStyle(
+        fontSize = 17.sp,
+        lineHeight = 22.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.2).sp,
+    )
+
+    val heroGreeting: TextStyle = TextStyle(
+        fontSize = 22.sp,
+        lineHeight = 30.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.3).sp,
+    )
+
+    val sectionHeader: TextStyle = TextStyle(
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        fontWeight = FontWeight.Medium,
+        letterSpacing = 0.2.sp,
+    )
+
+    val rowTitle: TextStyle = TextStyle(
+        fontSize = 15.sp,
+        lineHeight = 20.sp,
+        fontWeight = FontWeight.Medium,
+    )
+
+    val bodyText: TextStyle = TextStyle(
+        fontSize = 14.5.sp,
+        lineHeight = 22.sp,
+        fontWeight = FontWeight.Normal,
+    )
+
+    val captionText: TextStyle = TextStyle(
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        fontWeight = FontWeight.Normal,
+    )
+
+    val microLabel: TextStyle = TextStyle(
+        fontSize = 10.5.sp,
+        lineHeight = 13.sp,
+        fontWeight = FontWeight.Medium,
+    )
+
+    val badgeText: TextStyle = TextStyle(
+        fontSize = 11.sp,
+        lineHeight = 14.sp,
+        fontWeight = FontWeight.Medium,
+    )
 }
 
 val DawnTypography: Typography = Typography(
+    headlineSmall = DawnTextStyles.heroGreeting,
     titleLarge = DawnTextStyles.sectionTitle,
     titleMedium = DawnTextStyles.dialogTitle,
+    titleSmall = DawnTextStyles.sectionHeader,
+    bodyLarge = DawnTextStyles.bodyText,
     bodyMedium = DawnTextStyles.body,
     bodySmall = DawnTextStyles.caption,
     labelLarge = DawnTextStyles.controlLabel,
