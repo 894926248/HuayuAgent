@@ -1,0 +1,12 @@
+[package]
+name = "huayu-agent-events"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+huayu-agent-types = { path = "../types" }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[dev-dependencies]
+serde_json = "1"
