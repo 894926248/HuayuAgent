@@ -63,6 +63,7 @@ class HyVmBackend(
                         version = "hyvm-avf/1",
                         detail = "backend=$backendTag,sdk=${capability.sdkInt}," +
                             "prop=${capability.systemPropertyValue}," +
+                            "avfFeature=${capability.hasAvfSystemFeature}," +
                             "freeBytes=${capability.availableStorageBytes}",
                     )
                 }

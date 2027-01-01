@@ -29,6 +29,8 @@ data class HyVmProbeSnapshot(
     val hasKvmDevice: Boolean,
     val hasGunyahDevice: Boolean,
     val availableStorageBytes: Long,
+    val hasAvfSystemFeature: Boolean = hasVirtualizationFeature,
+    val hasVirtualizationTerminalPackage: Boolean = false,
 )
 
 /**
@@ -37,6 +39,9 @@ data class HyVmProbeSnapshot(
 sealed interface HyVmCapability {
     val systemPropertyValue: String
     val hasVirtualizationFeature: Boolean
+    /** Alias reflecting `PackageManager.hasSystemFeature("android.software.virtualization_framework")`. */
+    val hasAvfSystemFeature: Boolean
+        get() = hasVirtualizationFeature
     val sdkInt: Int
     val hasKvmDevice: Boolean
     val hasGunyahDevice: Boolean
@@ -108,6 +113,8 @@ object HyVmCapabilityProbe {
     const val PROP_VIRTUALIZATION_SUPPORTED: String = "ro.virtualization.supported"
     const val FEATURE_VIRTUALIZATION_FRAMEWORK: String =
         "android.software.virtualization_framework"
+    const val PACKAGE_VIRTUALIZATION_TERMINAL: String =
+        "com.android.virtualization.terminal"
     const val DEV_KVM_PATH: String = "/dev/kvm"
     const val DEV_GUNYAH_PATH: String = "/dev/gunyah"
     const val MIN_AVF_SDK_INT: Int = 34 // Android 14 (UPSIDE_DOWN_CAKE)
@@ -130,15 +137,17 @@ object HyVmCapabilityProbe {
         val trimmedProp = snapshot.systemPropertyValue.trim()
         val propSupported = trimmedProp.equals("1", ignoreCase = true) ||
             trimmedProp.equals("true", ignoreCase = true)
+        val effectiveAvfFeature = snapshot.hasVirtualizationFeature || snapshot.hasAvfSystemFeature
         val hasAnySignal = propSupported ||
-            snapshot.hasVirtualizationFeature ||
+            effectiveAvfFeature ||
+            snapshot.hasVirtualizationTerminalPackage ||
             snapshot.hasKvmDevice ||
             snapshot.hasGunyahDevice
 
         if (!hasAnySignal) {
             return HyVmCapability.Unsupported(
                 systemPropertyValue = trimmedProp,
-                hasVirtualizationFeature = snapshot.hasVirtualizationFeature,
+                hasVirtualizationFeature = effectiveAvfFeature,
                 sdkInt = snapshot.sdkInt,
                 hasKvmDevice = snapshot.hasKvmDevice,
                 hasGunyahDevice = snapshot.hasGunyahDevice,
@@ -151,7 +160,7 @@ object HyVmCapabilityProbe {
         if (snapshot.sdkInt < MIN_AVF_SDK_INT) {
             return HyVmCapability.Unsupported(
                 systemPropertyValue = trimmedProp,
-                hasVirtualizationFeature = snapshot.hasVirtualizationFeature,
+                hasVirtualizationFeature = effectiveAvfFeature,
                 sdkInt = snapshot.sdkInt,
                 hasKvmDevice = snapshot.hasKvmDevice,
                 hasGunyahDevice = snapshot.hasGunyahDevice,
@@ -170,7 +179,7 @@ object HyVmCapabilityProbe {
         if (snapshot.availableStorageBytes < requiredStorageBytes) {
             return HyVmCapability.InsufficientStorage(
                 systemPropertyValue = trimmedProp,
-                hasVirtualizationFeature = snapshot.hasVirtualizationFeature,
+                hasVirtualizationFeature = effectiveAvfFeature,
                 sdkInt = snapshot.sdkInt,
                 hasKvmDevice = snapshot.hasKvmDevice,
                 hasGunyahDevice = snapshot.hasGunyahDevice,
@@ -183,7 +192,7 @@ object HyVmCapabilityProbe {
         return when (hypervisorKind) {
             HyVmHypervisorKind.Pkvm -> HyVmCapability.SupportedPkvm(
                 systemPropertyValue = trimmedProp,
-                hasVirtualizationFeature = snapshot.hasVirtualizationFeature,
+                hasVirtualizationFeature = effectiveAvfFeature,
                 sdkInt = snapshot.sdkInt,
                 hasKvmDevice = snapshot.hasKvmDevice,
                 hasGunyahDevice = snapshot.hasGunyahDevice,
@@ -193,7 +202,7 @@ object HyVmCapabilityProbe {
 
             HyVmHypervisorKind.Gunyah -> HyVmCapability.SupportedGunyah(
                 systemPropertyValue = trimmedProp,
-                hasVirtualizationFeature = snapshot.hasVirtualizationFeature,
+                hasVirtualizationFeature = effectiveAvfFeature,
                 sdkInt = snapshot.sdkInt,
                 hasKvmDevice = snapshot.hasKvmDevice,
                 hasGunyahDevice = snapshot.hasGunyahDevice,
@@ -203,7 +212,7 @@ object HyVmCapabilityProbe {
 
             HyVmHypervisorKind.AvfUnknown -> HyVmCapability.SupportedAvfUnknown(
                 systemPropertyValue = trimmedProp,
-                hasVirtualizationFeature = snapshot.hasVirtualizationFeature,
+                hasVirtualizationFeature = effectiveAvfFeature,
                 sdkInt = snapshot.sdkInt,
                 hasKvmDevice = snapshot.hasKvmDevice,
                 hasGunyahDevice = snapshot.hasGunyahDevice,
@@ -223,12 +232,24 @@ object HyVmCapabilityProbe {
         deviceExists: (String) -> Boolean,
         availableStorageBytesProvider: () -> Long,
         requiredStorageBytes: Long = DEFAULT_REQUIRED_STORAGE_BYTES,
+        hasAvfSystemFeature: (() -> Boolean)? = null,
+        hasVirtualizationTerminalPackage: () -> Boolean = { false },
     ): HyVmCapability {
         val propValue = runCatching { propertyReader(PROP_VIRTUALIZATION_SUPPORTED) }
             .getOrDefault("")
             .trim()
         val hasFeature = if (sdkInt >= MIN_AVF_SDK_INT) {
             runCatching { hasVirtualizationFeature() }.getOrDefault(false)
+        } else {
+            false
+        }
+        val hasAvfFeature = if (sdkInt >= MIN_AVF_SDK_INT) {
+            hasAvfSystemFeature?.let { runCatching { it() }.getOrDefault(false) } ?: hasFeature
+        } else {
+            false
+        }
+        val hasTerminalPackage = if (sdkInt >= MIN_AVF_SDK_INT) {
+            runCatching { hasVirtualizationTerminalPackage() }.getOrDefault(false)
         } else {
             false
         }
@@ -244,6 +265,8 @@ object HyVmCapabilityProbe {
                 hasKvmDevice = hasKvm,
                 hasGunyahDevice = hasGunyah,
                 availableStorageBytes = availableBytes,
+                hasAvfSystemFeature = hasAvfFeature,
+                hasVirtualizationTerminalPackage = hasTerminalPackage,
             ),
             requiredStorageBytes = requiredStorageBytes,
         )
@@ -251,7 +274,8 @@ object HyVmCapabilityProbe {
 
     /**
      * Android runtime probe reading `SystemProperties`, `/dev/kvm`, `/dev/gunyah`,
-     * `Build.VERSION.SDK_INT`, `PackageManager`, and `StatFs`.
+     * `Build.VERSION.SDK_INT`, `PackageManager` (`android.software.virtualization_framework`
+     * and `com.android.virtualization.terminal`), and `StatFs`.
      */
     fun probeFromContext(
         context: Context,
@@ -267,7 +291,17 @@ object HyVmCapabilityProbe {
         deviceExists = { path -> File(path).exists() },
         availableStorageBytesProvider = { readAvailableBytes(storageDir) },
         requiredStorageBytes = requiredStorageBytes,
+        hasVirtualizationTerminalPackage = {
+            hasPackageInstalled(context, PACKAGE_VIRTUALIZATION_TERMINAL)
+        },
     )
+
+    private fun hasPackageInstalled(context: Context, packageName: String): Boolean = try {
+        context.packageManager.getPackageInfo(packageName, 0)
+        true
+    } catch (_: Throwable) {
+        false
+    }
 
     private fun readAvailableBytes(storageDir: File?): Long {
         val target = storageDir ?: return -1L
