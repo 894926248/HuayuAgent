@@ -1,7 +1,16 @@
 package com.huayu.agent
 
 import android.app.Application
+import android.os.PowerManager
 import com.huayu.agent.bridge.contracts.CoreRpcClient
+import com.huayu.agent.bridge.runtime.AndroidHostBridge
+import com.huayu.agent.bridge.runtime.KeystoreSecretStore
+import com.huayu.agent.bridge.runtime.NativeCoreRpcClient
+import com.huayu.agent.debugapi.DebugApiHost
+import com.huayu.agent.platform.keepalive.AlarmSchedulerAdapter
+import com.huayu.agent.platform.keepalive.AndroidWakeLockBackend
+import com.huayu.agent.platform.keepalive.RefCountWakeLock
+import org.json.JSONObject
 import com.huayu.agent.platform.browser.HyWebViewEngine
 import com.huayu.agent.platform.exec.HyExecRouter
 import com.huayu.agent.platform.exec.HyExtBridgeBackend
@@ -15,7 +24,7 @@ import com.huayu.agent.platform.keepalive.VivoKeepAliveGuide
  * HuayuAgent root Application container.
  * Holds platform adapters strictly behind `core-bridge/contracts` with zero `.so` coupling.
  */
-class HuayuAgentApplication : Application() {
+class HuayuAgentApplication : Application(), DebugApiHost {
     lateinit var hyzukuEngine: HyzukuEngine
         private set
 
@@ -28,8 +37,20 @@ class HuayuAgentApplication : Application() {
     lateinit var browserEngine: HyWebViewEngine
         private set
 
-    /** Populated by W3-B runtime wiring when `libhuayu_agent_core.so` is attached. */
-    var rpcClient: CoreRpcClient? = null
+    private val host by lazy {
+        AndroidHostBridge(
+            KeystoreSecretStore(this), AlarmSchedulerAdapter(this),
+            RefCountWakeLock(AndroidWakeLockBackend(requireNotNull(getSystemService(PowerManager::class.java)))),
+        )
+    }
+    private val runtime by lazy { NativeCoreRpcClient(this, host) }
+    val rpcClient: CoreRpcClient get() = runtime
+    override val coreRpcClient: CoreRpcClient get() = runtime
+    override fun planeFor(method: String) = runtime.planeFor(method)
+    override val activeWakeLocks: Int get() = host.wakeLockPort.activeHoldCount()
+    override fun hostCapabilities(): JSONObject = JSONObject()
+        .put("exactAlarms", host.alarmScheduler.canScheduleExactAlarms())
+        .put("externalBridges", org.json.JSONArray(host.externalBridges.keys.map { it.name }))
 
     override fun onCreate() {
         super.onCreate()

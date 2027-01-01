@@ -1,0 +1,4 @@
+[bindings.kotlin]
+package_name = "uniffi.huayu_agent_core"
+cdylib_name = "huayu_agent_core"
+android = true
