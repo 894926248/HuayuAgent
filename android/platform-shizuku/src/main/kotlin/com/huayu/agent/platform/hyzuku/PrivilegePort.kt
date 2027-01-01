@@ -9,6 +9,23 @@ enum class PrivilegeMode {
 }
 
 /**
+ * Granular capabilities exposed by the built-in `Hyzuku` dual-mode runtime.
+ */
+enum class PrivilegeCapability {
+    /** Arbitrary bounded shell command execution over Wireless Debugging (`uid=2000`). */
+    SHELL_EXEC,
+
+    /** Official `DevicePolicyManager` runtime permission grant/revoke control. */
+    POLICY_PERMISSION_GRANT,
+
+    /** Official `DevicePolicyManager` package suspension query/update control. */
+    POLICY_PACKAGE_SUSPEND,
+
+    /** Read-only runtime capability and pairing state inspection. */
+    DEVICE_STATUS,
+}
+
+/**
  * Runtime privilege availability snapshot exposed to UI and `core-rpc`.
  */
 data class PrivilegeSnapshot(

@@ -17,6 +17,10 @@ class HyAdminReceiver : DeviceAdminReceiver() {
         super.onEnabled(context, intent)
     }
 
+    override fun onDisabled(context: Context, intent: Intent) {
+        super.onDisabled(context, intent)
+    }
+
     override fun onProfileProvisioningComplete(context: Context, intent: Intent) {
         super.onProfileProvisioningComplete(context, intent)
     }
@@ -28,23 +32,46 @@ class HyAdminReceiver : DeviceAdminReceiver() {
 }
 
 /**
- * Read/control façade over Android's official [DevicePolicyManager] for [HyAdminReceiver].
+ * Read/control snapshot over Android's official [DevicePolicyManager] for [HyAdminReceiver].
  */
 data class DeviceOwnerStatus(
     val isAdminActive: Boolean,
     val isDeviceOwner: Boolean,
     val isProfileOwner: Boolean,
-)
+) {
+    val supportsPermissionPolicy: Boolean
+        get() = isDeviceOwner
 
-class HyDeviceOwnerController(
+    val supportsPackageSuspension: Boolean
+        get() = isDeviceOwner
+}
+
+/**
+ * Pure-JVM testable gateway encapsulating official [DevicePolicyManager] operations.
+ */
+interface DevicePolicyGateway {
+    fun queryStatus(): DeviceOwnerStatus
+    fun setPermissionGrantState(
+        targetPackage: String,
+        permission: String,
+        granted: Boolean,
+    ): Boolean
+    fun isPackageSuspended(targetPackage: String): Boolean
+    fun setPackageSuspended(targetPackage: String, suspended: Boolean): Boolean
+}
+
+/**
+ * Default Android implementation backed strictly by official [DevicePolicyManager] APIs.
+ */
+class AndroidDevicePolicyGateway(
     private val context: Context,
     private val policyManager: DevicePolicyManager? =
         context.getSystemService(DevicePolicyManager::class.java),
-) {
+) : DevicePolicyGateway {
     private val adminComponent: ComponentName
         get() = HyAdminReceiver.componentName(context)
 
-    fun queryStatus(): DeviceOwnerStatus {
+    override fun queryStatus(): DeviceOwnerStatus {
         val manager = policyManager ?: return DeviceOwnerStatus(
             isAdminActive = false,
             isDeviceOwner = false,
@@ -58,13 +85,7 @@ class HyDeviceOwnerController(
         )
     }
 
-    fun isDeviceOwnerReady(): Boolean = queryStatus().isDeviceOwner
-
-    /**
-     * Grants a runtime permission via official [DevicePolicyManager.setPermissionGrantState]
-     * when holding Device Owner status. Never invokes shell hacks or hidden APIs.
-     */
-    fun setRuntimePermissionGranted(
+    override fun setPermissionGrantState(
         targetPackage: String,
         permission: String,
         granted: Boolean,
@@ -82,15 +103,81 @@ class HyDeviceOwnerController(
         }.getOrDefault(false)
     }
 
-    /**
-     * Queries whether a package is suspended under official Device Owner policy.
-     */
-    fun isPackageSuspended(targetPackage: String): Boolean {
+    override fun isPackageSuspended(targetPackage: String): Boolean {
         val manager = policyManager ?: return false
         if (!manager.isDeviceOwnerApp(context.packageName)) return false
         if (targetPackage.isBlank()) return false
         return runCatching {
             manager.isPackageSuspended(adminComponent, targetPackage)
         }.getOrDefault(false)
+    }
+
+    override fun setPackageSuspended(targetPackage: String, suspended: Boolean): Boolean {
+        val manager = policyManager ?: return false
+        if (!manager.isDeviceOwnerApp(context.packageName)) return false
+        if (targetPackage.isBlank()) return false
+        return runCatching {
+            val failed = manager.setPackagesSuspended(adminComponent, arrayOf(targetPackage), suspended)
+            failed.isEmpty()
+        }.getOrDefault(false)
+    }
+}
+
+/**
+ * Read/control façade over Android's official [DevicePolicyManager] for [HyAdminReceiver].
+ */
+class HyDeviceOwnerController(
+    private val gateway: DevicePolicyGateway,
+) {
+    constructor(
+        context: Context,
+        policyManager: DevicePolicyManager? =
+            context.getSystemService(DevicePolicyManager::class.java),
+    ) : this(
+        gateway = AndroidDevicePolicyGateway(context.applicationContext, policyManager),
+    )
+
+    fun queryStatus(): DeviceOwnerStatus = gateway.queryStatus()
+
+    fun isDeviceOwnerReady(): Boolean = queryStatus().isDeviceOwner
+
+    fun queryCapabilities(): Set<PrivilegeCapability> {
+        val status = queryStatus()
+        if (!status.isDeviceOwner) return setOf(PrivilegeCapability.DEVICE_STATUS)
+        return setOf(
+            PrivilegeCapability.DEVICE_STATUS,
+            PrivilegeCapability.POLICY_PERMISSION_GRANT,
+            PrivilegeCapability.POLICY_PACKAGE_SUSPEND,
+        )
+    }
+
+    /**
+     * Grants or resets a runtime permission via official [DevicePolicyManager.setPermissionGrantState]
+     * when holding Device Owner status. Never invokes shell hacks or hidden APIs.
+     */
+    fun setRuntimePermissionGranted(
+        targetPackage: String,
+        permission: String,
+        granted: Boolean,
+    ): Boolean {
+        if (targetPackage.isBlank() || permission.isBlank()) return false
+        return gateway.setPermissionGrantState(targetPackage, permission, granted)
+    }
+
+    /**
+     * Queries whether a package is suspended under official Device Owner policy.
+     */
+    fun isPackageSuspended(targetPackage: String): Boolean {
+        if (targetPackage.isBlank()) return false
+        return gateway.isPackageSuspended(targetPackage)
+    }
+
+    /**
+     * Suspends or unsuspends a package via official [DevicePolicyManager.setPackagesSuspended]
+     * when holding Device Owner status.
+     */
+    fun setPackageSuspended(targetPackage: String, suspended: Boolean): Boolean {
+        if (targetPackage.isBlank()) return false
+        return gateway.setPackageSuspended(targetPackage, suspended)
     }
 }

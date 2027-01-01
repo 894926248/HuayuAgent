@@ -29,4 +29,6 @@ kotlin {
 // Strictly zero external privilege-app probing, zero GPL dependencies, zero .so/UniFFI.
 dependencies {
     implementation(project(":core-bridge"))
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")
 }
