@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="workers_bar_running">Running</string>
+    <string name="workers_bar_running">Tasks running</string>
     <string name="workers_bar_idle">All tasks finished</string>
     <string name="workers_state_spawning">Starting</string>
     <string name="workers_state_running">Running</string>

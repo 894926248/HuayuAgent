@@ -105,7 +105,7 @@ fun <T> DawnSegmentedControl(
     val trackBg = DawnPalette.trackBg()
     val hairline = DawnPalette.hairline()
     val pillBg = DawnPalette.pillSurface()
-    val accent = DawnPalette.accent()
+    val selectedText = DawnPalette.textPrimary()
     val isDark = DawnPalette.isDark()
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
 
@@ -140,7 +140,7 @@ fun <T> DawnSegmentedControl(
             options.forEachIndexed { idx, option ->
                 val isSelected = idx == selectedIndex
                 val textColor by animateColorAsState(
-                    targetValue = if (isSelected) accent else muted,
+                    targetValue = if (isSelected) selectedText else muted,
                     animationSpec = tween(DawnMotion.STATE_MORPH_MS),
                     label = "dawn_seg_txt",
                 )
@@ -190,8 +190,8 @@ fun <T> DawnChipRow(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    val accent = DawnPalette.accent()
-    val accentSoft = DawnPalette.accentSoft()
+    val actionBg = DawnPalette.actionCircleBg()
+    val actionFg = DawnPalette.actionCircleFg()
     val fieldBg = DawnPalette.fieldBg()
     val hairline = DawnPalette.hairline()
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -210,12 +210,12 @@ fun <T> DawnChipRow(
                 label = "dawn_chip_scale",
             )
             val bgColor by animateColorAsState(
-                targetValue = if (isSelected) accentSoft else fieldBg,
+                targetValue = if (isSelected) actionBg else fieldBg,
                 animationSpec = tween(DawnMotion.COLOR_TRANSITION_MS),
                 label = "dawn_chip_bg",
             )
             val borderColor by animateColorAsState(
-                targetValue = if (isSelected) accent.copy(alpha = 0.45f) else hairline,
+                targetValue = if (isSelected) Color.Transparent else hairline,
                 animationSpec = tween(DawnMotion.COLOR_TRANSITION_MS),
                 label = "dawn_chip_border",
             )
@@ -248,7 +248,7 @@ fun <T> DawnChipRow(
                     ),
                     color = when {
                         !enabled -> muted.copy(alpha = 0.45f)
-                        isSelected -> accent
+                        isSelected -> actionFg
                         else -> muted
                     },
                     maxLines = 1,
@@ -433,14 +433,21 @@ fun DawnActionButton(
         label = "dawn_btn_scale",
     )
 
-    val accent = DawnPalette.accent()
+    val isDark = DawnPalette.isDark()
+    val primaryBg = DawnPalette.actionCircleBg()
+    val primaryFg = DawnPalette.actionCircleFg()
     val successColor = DawnPalette.success()
     val errorColor = DawnPalette.destructive()
     val targetBg = when (state) {
-        is DawnButtonState.Loading -> accent.copy(alpha = 0.85f)
+        is DawnButtonState.Loading -> primaryBg.copy(alpha = 0.85f)
         is DawnButtonState.Success -> successColor
         is DawnButtonState.Error -> errorColor
-        DawnButtonState.Idle -> if (enabled) accent else accent.copy(alpha = 0.35f)
+        DawnButtonState.Idle -> if (enabled) primaryBg else primaryBg.copy(alpha = 0.35f)
+    }
+    val fgColor = when (state) {
+        is DawnButtonState.Success -> if (isDark) Color(0xFF0A1F12) else Color.White
+        is DawnButtonState.Error -> Color.White
+        is DawnButtonState.Loading, DawnButtonState.Idle -> primaryFg
     }
     val bgColor by animateColorAsState(
         targetValue = targetBg,
@@ -485,12 +492,12 @@ fun DawnActionButton(
                         CircularProgressIndicator(
                             modifier = Modifier.size(15.dp),
                             strokeWidth = 2.dp,
-                            color = Color.White,
+                            color = fgColor,
                         )
                         Text(
                             text = current.label ?: defaultLoadingText,
                             style = DawnTextStyles.controlLabel,
-                            color = Color.White,
+                            color = fgColor,
                             maxLines = 1,
                             softWrap = false,
                         )
@@ -500,13 +507,13 @@ fun DawnActionButton(
                         Icon(
                             imageVector = Icons.Outlined.Check,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = fgColor,
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
                             text = current.label ?: defaultSuccessText,
                             style = DawnTextStyles.controlLabel,
-                            color = Color.White,
+                            color = fgColor,
                             maxLines = 1,
                             softWrap = false,
                         )
@@ -516,13 +523,13 @@ fun DawnActionButton(
                         Icon(
                             imageVector = Icons.Outlined.ErrorOutline,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = fgColor,
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
                             text = current.label ?: defaultErrorText,
                             style = DawnTextStyles.controlLabel,
-                            color = Color.White,
+                            color = fgColor,
                             maxLines = 1,
                             softWrap = false,
                         )
@@ -533,14 +540,14 @@ fun DawnActionButton(
                             Icon(
                                 imageVector = icon,
                                 contentDescription = null,
-                                tint = Color.White,
+                                tint = fgColor,
                                 modifier = Modifier.size(17.dp),
                             )
                         }
                         Text(
                             text = text,
                             style = DawnTextStyles.controlLabel,
-                            color = Color.White,
+                            color = fgColor,
                             maxLines = 1,
                             softWrap = false,
                         )
@@ -637,7 +644,7 @@ fun DawnGhostButton(
                     CircularProgressIndicator(
                         modifier = Modifier.size(14.dp),
                         strokeWidth = 2.dp,
-                        color = DawnPalette.accent(),
+                        color = DawnPalette.textSecondary(),
                     )
                     Text(
                         text = loadingText,
@@ -683,12 +690,17 @@ fun DawnSwitchRow(
     enabled: Boolean = true,
     leadingIcon: ImageVector? = null,
 ) {
-    val accent = DawnPalette.accent()
-    val fieldBg = DawnPalette.fieldBg()
+    val activeTrack = DawnPalette.actionCircleBg()
+    val activeThumb = DawnPalette.actionCircleFg()
     val trackColor by animateColorAsState(
-        targetValue = if (checked) accent else DawnPalette.switchTrackOff(),
+        targetValue = if (checked) activeTrack else DawnPalette.switchTrackOff(),
         animationSpec = tween(DawnMotion.BANNER_ENTER_MS, easing = DawnMotion.CrispOut),
         label = "dawn_sw_track",
+    )
+    val thumbColor by animateColorAsState(
+        targetValue = if (checked) activeThumb else Color.White,
+        animationSpec = tween(DawnMotion.BANNER_ENTER_MS, easing = DawnMotion.CrispOut),
+        label = "dawn_sw_thumb_color",
     )
     val thumbOffset by animateDpAsState(
         targetValue = if (checked) 20.dp else 2.dp,
@@ -699,45 +711,32 @@ fun DawnSwitchRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(DawnCorners.control))
             .clickable(enabled = enabled, role = Role.Switch) { onCheckedChange(!checked) }
-            .padding(vertical = 4.dp),
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(DawnSpacing.md),
     ) {
         if (leadingIcon != null) {
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(RoundedCornerShape(DawnCorners.chip))
-                    .background(if (checked && enabled) DawnPalette.accentSoft() else fieldBg),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = leadingIcon,
-                    contentDescription = null,
-                    tint = if (checked && enabled) {
-                        accent
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.5f)
-                    },
-                    modifier = Modifier.size(17.dp),
-                )
-            }
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = DawnPalette.textSecondary().copy(alpha = if (enabled) 1f else 0.5f),
+                modifier = Modifier.size(20.dp),
+            )
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = DawnTextStyles.controlLabelMedium,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.5f),
+                style = DawnTextStyles.rowTitle,
+                color = DawnPalette.textPrimary().copy(alpha = if (enabled) 1f else 0.5f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
-                    style = DawnTextStyles.caption,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = DawnTextStyles.captionText,
+                    color = DawnPalette.textSecondary(),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -755,7 +754,7 @@ fun DawnSwitchRow(
                     .offset(x = thumbOffset)
                     .size(22.dp)
                     .clip(CircleShape)
-                    .background(Color.White),
+                    .background(thumbColor),
             )
         }
     }
@@ -863,8 +862,8 @@ fun DawnInlineErrorBanner(
 fun DawnIconBadge(
     icon: ImageVector,
     modifier: Modifier = Modifier,
-    tint: Color = DawnPalette.accent(),
-    containerColor: Color = DawnPalette.accentSoft(),
+    tint: Color = DawnPalette.textSecondary(),
+    containerColor: Color = DawnPalette.bgSurfaceSubtle(),
     iconSize: Dp = 18.dp,
     cornerRadius: Dp = DawnCorners.control,
 ) {

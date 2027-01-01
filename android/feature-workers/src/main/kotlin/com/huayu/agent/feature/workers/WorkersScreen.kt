@@ -15,11 +15,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -44,7 +44,6 @@ import com.huayu.agent.design.DawnCorners
 import com.huayu.agent.design.DawnDestructiveButton
 import com.huayu.agent.design.DawnDialog
 import com.huayu.agent.design.DawnGroupDivider
-import com.huayu.agent.design.DawnIconBadge
 import com.huayu.agent.design.DawnListRow
 import com.huayu.agent.design.DawnPalette
 import com.huayu.agent.design.DawnProcessToggleRow
@@ -185,39 +184,34 @@ fun WorkersScreen(
             top = DawnSpacing.md,
             bottom = DawnSpacing.xl,
         ),
+        verticalArrangement = Arrangement.spacedBy(DawnSpacing.lg),
     ) {
         item(key = "process_toggle") {
-            DawnProcessToggleRow(
-                label = if (activeCount > 0) {
-                    stringResource(R.string.workers_bar_running)
-                } else {
-                    stringResource(R.string.workers_bar_idle)
-                },
-                count = if (activeCount > 0) activeCount else null,
-                isActive = activeCount > 0,
-                dotColor = if (activeCount > 0) DawnPalette.accent() else DawnPalette.success(),
-                expanded = barExpanded,
-                onToggle = { barExpanded = !barExpanded },
-            ) {
-                DawnSectionGroup(modifier = Modifier.padding(top = DawnSpacing.xs)) {
+            DawnSectionGroup {
+                DawnProcessToggleRow(
+                    label = if (activeCount > 0) {
+                        stringResource(R.string.workers_bar_running)
+                    } else {
+                        stringResource(R.string.workers_bar_idle)
+                    },
+                    count = if (activeCount > 0) activeCount else null,
+                    isActive = activeCount > 0,
+                    dotColor = if (activeCount > 0) DawnPalette.accent() else DawnPalette.success(),
+                    expanded = barExpanded,
+                    onToggle = { barExpanded = !barExpanded },
+                    modifier = Modifier.padding(horizontal = DawnSpacing.lg, vertical = DawnSpacing.sm),
+                ) {
+                    DawnGroupDivider(startIndent = 0.dp)
                     workers.forEachIndexed { index, worker ->
                         DawnListRow(
                             title = worker.name,
                             subtitle = "${worker.role} · ${worker.compactSummary}",
                             leading = {
-                                DawnIconBadge(
-                                    icon = Icons.Outlined.Hub,
-                                    tint = if (worker.isActive) {
-                                        DawnPalette.accent()
-                                    } else {
-                                        DawnPalette.textSecondary()
-                                    },
-                                    containerColor = if (worker.isActive) {
-                                        DawnPalette.accentSoft()
-                                    } else {
-                                        DawnPalette.bgSurfaceSubtle()
-                                    },
-                                    cornerRadius = DawnCorners.control,
+                                Icon(
+                                    imageVector = Icons.Outlined.Hub,
+                                    contentDescription = null,
+                                    tint = DawnPalette.textSecondary(),
+                                    modifier = Modifier.size(20.dp),
                                 )
                             },
                             trailing = {
@@ -225,7 +219,7 @@ fun WorkersScreen(
                             },
                             showChevron = true,
                             showDivider = index < workers.lastIndex,
-                            dividerStartIndent = 62.dp,
+                            dividerStartIndent = 48.dp,
                             onClick = { inspectedWorkerId = worker.id },
                         )
                     }
@@ -233,29 +227,22 @@ fun WorkersScreen(
             }
         }
 
-        item(key = "timeline_header") {
-            Text(
-                text = stringResource(R.string.workers_timeline_title),
-                style = DawnTextStyles.sectionHeader,
-                color = DawnPalette.textSecondary(),
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(
-                    start = DawnSpacing.xs,
-                    end = DawnSpacing.xs,
-                    top = DawnSpacing.lg,
-                    bottom = DawnSpacing.md,
-                ),
-            )
-        }
-
-        itemsIndexed(timeline, key = { _, msg -> msg.id }) { index, msg ->
-            TimelineRow(
-                message = msg,
-                isFirst = index == 0,
-                isLast = index == timeline.lastIndex,
-            )
+        item(key = "timeline_group") {
+            DawnSectionGroup(header = stringResource(R.string.workers_timeline_title)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = DawnSpacing.lg, vertical = DawnSpacing.md),
+                ) {
+                    timeline.forEachIndexed { index, msg ->
+                        TimelineRow(
+                            message = msg,
+                            isFirst = index == 0,
+                            isLast = index == timeline.lastIndex,
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -356,8 +343,7 @@ private fun TimelineRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(IntrinsicSize.Min)
-            .padding(horizontal = DawnSpacing.xs),
+            .height(IntrinsicSize.Min),
         horizontalArrangement = Arrangement.spacedBy(DawnSpacing.md),
     ) {
         Column(
@@ -456,9 +442,9 @@ private fun WorkerStateBadge(state: WorkerRunState) {
     val tone = when (state) {
         WorkerRunState.Completed -> DawnBadgeTone.Success
         WorkerRunState.Failed -> DawnBadgeTone.Danger
-        WorkerRunState.WaitingParent, WorkerRunState.Stopping -> DawnBadgeTone.Warning
+        WorkerRunState.WaitingParent, WorkerRunState.Stopping -> DawnBadgeTone.Neutral
         WorkerRunState.Cancelled -> DawnBadgeTone.Neutral
-        WorkerRunState.Spawning, WorkerRunState.Running -> DawnBadgeTone.Info
+        WorkerRunState.Spawning, WorkerRunState.Running -> DawnBadgeTone.Neutral
     }
     DawnStatusBadge(text = label, tone = tone)
 }

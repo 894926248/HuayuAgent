@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -248,7 +247,7 @@ fun ArtifactsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(DawnPalette.bgSurface()),
+            .background(DawnPalette.bgCanvas()),
     ) {
         DawnSearchPill(
             value = query,
@@ -383,23 +382,30 @@ fun ArtifactsScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                contentPadding = PaddingValues(top = DawnSpacing.xs, bottom = DawnSpacing.lg),
+                contentPadding = PaddingValues(
+                    horizontal = DawnSpacing.screenH,
+                    vertical = DawnSpacing.md,
+                ),
             ) {
-                itemsIndexed(filtered, key = { _, art -> art.id }) { index, art ->
-                    ArtifactLibraryRow(
-                        item = art,
-                        metaText = stringResource(
-                            R.string.artifacts_type_size,
-                            kindLabelOf(art.kind),
-                            art.sizeLabel,
-                        ),
-                        onClick = { openPreview(art) },
-                        onPreview = { openPreview(art) },
-                        onExport = { triggerExport(art) },
-                        onDelete = { pendingDelete = art },
-                    )
-                    if (index < filtered.lastIndex) {
-                        DawnGroupDivider(startIndent = 68.dp)
+                item(key = "artifacts_group") {
+                    DawnSectionGroup {
+                        filtered.forEachIndexed { index, art ->
+                            ArtifactLibraryRow(
+                                item = art,
+                                metaText = stringResource(
+                                    R.string.artifacts_type_size,
+                                    kindLabelOf(art.kind),
+                                    art.sizeLabel,
+                                ),
+                                onClick = { openPreview(art) },
+                                onPreview = { openPreview(art) },
+                                onExport = { triggerExport(art) },
+                                onDelete = { pendingDelete = art },
+                            )
+                            if (index < filtered.lastIndex) {
+                                DawnGroupDivider(startIndent = 68.dp)
+                            }
+                        }
                     }
                 }
             }
@@ -612,7 +618,7 @@ private fun ArtifactPreviewSheet(
                                 val lineColor = when {
                                     line.startsWith("+") -> DawnPalette.success()
                                     line.startsWith("-") -> DawnPalette.errorFg()
-                                    line.startsWith("@@") -> DawnPalette.accent()
+                                    line.startsWith("@@") -> DawnPalette.textMuted()
                                     else -> DawnPalette.textSecondary()
                                 }
                                 Text(
@@ -641,7 +647,7 @@ private fun ArtifactPreviewSheet(
                             Icon(
                                 imageVector = Icons.Outlined.Image,
                                 contentDescription = null,
-                                tint = DawnPalette.accent(),
+                                tint = DawnPalette.textSecondary(),
                                 modifier = Modifier.size(36.dp),
                             )
                             Text(

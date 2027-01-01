@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="artifacts_title">产物</string>
-    <string name="artifacts_search_placeholder">搜索资料库</string>
+    <string name="artifacts_search_placeholder">搜索产物</string>
     <string name="artifacts_filter_all">全部</string>
     <string name="artifacts_filter_markdown">文档</string>
     <string name="artifacts_filter_code">代码</string>
@@ -21,12 +21,12 @@
     <string name="artifacts_exported_notice">已发起导出：%1$s</string>
     <string name="artifacts_unsafe_path">无法打开此文件路径。</string>
     <string name="artifacts_delete_title">确认删除文件？</string>
-    <string name="artifacts_delete_body">将从资料库中移除 %1$s。</string>
+    <string name="artifacts_delete_body">将从产物列表中移除 %1$s。</string>
     <string name="artifacts_delete_confirm">删除</string>
     <string name="artifacts_image_meta">图片预览（%1$s）</string>
     <string name="artifacts_details_header">文件详情</string>
     <string name="artifacts_meta_path">完整路径</string>
-    <string name="artifacts_meta_sha">校验摘要 (SHA-256)</string>
+    <string name="artifacts_meta_sha">校验摘要（SHA-256）</string>
     <string name="artifacts_empty_title">暂无产物</string>
     <string name="artifacts_empty_subtitle">生成的文档、代码、差异和图片会统一收纳在这里。</string>
     <string name="artifacts_empty_filtered_title">未找到匹配的产物</string>

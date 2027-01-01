@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -511,36 +512,40 @@ private fun ProjectsTabContent(
                             title = resolvedName,
                             subtitle = shortWorkspacePath(proj.workspacePath),
                             leading = {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(RoundedCornerShape(11.dp))
-                                        .background(
-                                            if (isActive) DawnPalette.successSoft() else DawnPalette.bgSurfaceSubtle(),
-                                        ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.FolderOpen,
-                                        contentDescription = null,
-                                        tint = if (isActive) DawnPalette.success() else DawnPalette.textSecondary(),
-                                        modifier = Modifier.size(19.dp),
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Outlined.FolderOpen,
+                                    contentDescription = null,
+                                    tint = DawnPalette.textSecondary(),
+                                    modifier = Modifier.size(20.dp),
+                                )
                             },
                             trailing = if (isActive) {
                                 {
-                                    DawnStatusBadge(
-                                        text = stringResource(R.string.items_projects_active),
-                                        tone = DawnBadgeTone.Success,
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(DawnPalette.success()),
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.items_projects_active),
+                                            style = DawnTextStyles.captionText,
+                                            color = DawnPalette.textSecondary(),
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
                                 }
                             } else {
                                 null
                             },
                             showChevron = true,
                             showDivider = index < projects.lastIndex,
-                            dividerStartIndent = 66.dp,
+                            dividerStartIndent = 48.dp,
                             onClick = { onProjectClick(proj) },
                         )
                     }
@@ -633,18 +638,26 @@ private fun TemplatesTabContent(
                 enter = fadeIn(),
                 exit = fadeOut(),
             ) {
-                Box(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = DawnSpacing.screenH)
                         .clip(RoundedCornerShape(DawnCorners.tile))
-                        .background(DawnPalette.successSoft())
+                        .background(DawnPalette.bgSurfaceSubtle())
                         .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(DawnPalette.success()),
+                    )
                     Text(
                         text = stringResource(R.string.items_template_autofill_done),
                         style = DawnTextStyles.captionText,
-                        color = DawnPalette.success(),
+                        color = DawnPalette.textSecondary(),
                     )
                 }
             }
@@ -1027,20 +1040,12 @@ private fun NeedsYouDecisionCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(DawnSpacing.sm),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(DawnPalette.warningSoft()),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.HelpOutline,
-                    contentDescription = null,
-                    tint = DawnPalette.warning(),
-                    modifier = Modifier.size(17.dp),
-                )
-            }
+            Icon(
+                imageVector = Icons.Outlined.HelpOutline,
+                contentDescription = null,
+                tint = DawnPalette.textSecondary(),
+                modifier = Modifier.size(20.dp),
+            )
             Text(
                 text = cardTitle,
                 style = DawnTextStyles.rowTitle.copy(fontWeight = FontWeight.SemiBold),
@@ -1104,7 +1109,7 @@ private fun NeedsYouDecisionCard(
                             .fillMaxWidth()
                             .padding(horizontal = 8.dp, vertical = 2.dp)
                             .clip(RoundedCornerShape(DawnCorners.control))
-                            .background(if (checked) DawnPalette.accentSoft() else Color.Transparent)
+                            .background(if (checked) DawnPalette.bgSurfaceSubtle() else Color.Transparent)
                             .clickable(
                                 role = if (q.multiSelect) Role.Checkbox else Role.RadioButton,
                             ) {
@@ -1124,7 +1129,7 @@ private fun NeedsYouDecisionCard(
                         Icon(
                             imageVector = icon,
                             contentDescription = null,
-                            tint = if (checked) DawnPalette.accent() else DawnPalette.textMuted(),
+                            tint = if (checked) DawnPalette.textPrimary() else DawnPalette.textMuted(),
                             modifier = Modifier.size(18.dp),
                         )
                         Text(
@@ -1132,13 +1137,13 @@ private fun NeedsYouDecisionCard(
                             style = DawnTextStyles.body.copy(
                                 fontWeight = if (checked) FontWeight.Medium else FontWeight.Normal,
                             ),
-                            color = if (checked) DawnPalette.accent() else DawnPalette.textPrimary(),
+                            color = DawnPalette.textPrimary(),
                             modifier = Modifier.weight(1f),
                         )
                         if (opt.recommended) {
                             DawnStatusBadge(
                                 text = stringResource(R.string.items_decision_recommended),
-                                tone = DawnBadgeTone.Info,
+                                tone = DawnBadgeTone.Neutral,
                             )
                         }
                     }
@@ -1205,15 +1210,17 @@ private fun SoftActionPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val shape = RoundedCornerShape(DawnCorners.pill)
     Row(
         modifier = modifier
-            .height(30.dp)
-            .clip(RoundedCornerShape(DawnCorners.pill))
-            .background(DawnPalette.bgSurfaceSubtle())
+            .height(32.dp)
+            .clip(shape)
+            .background(DawnPalette.bgSurface())
+            .border(0.5.dp, DawnPalette.borderHairline(), shape)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 11.dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Icon(
             imageVector = icon,
@@ -1262,32 +1269,19 @@ private data class TemplateVisual(
 
 @Composable
 private fun templateVisual(slotId: String): TemplateVisual {
-    val isDark = DawnPalette.isDark()
-    return when (slotId) {
-        "planner" -> TemplateVisual(
-            icon = Icons.Outlined.Architecture,
-            tint = if (isDark) Color(0xFF7BB0FF) else Color(0xFF2563EB),
-            containerColor = if (isDark) Color(0xFF1A2A44) else Color(0xFFEBF2FF),
-        )
-
-        "coder" -> TemplateVisual(
-            icon = Icons.Outlined.Code,
-            tint = if (isDark) Color(0xFF4ADE80) else Color(0xFF0F9D68),
-            containerColor = if (isDark) Color(0xFF132A20) else Color(0xFFE6F6EE),
-        )
-
-        "reviewer" -> TemplateVisual(
-            icon = Icons.Outlined.FactCheck,
-            tint = if (isDark) Color(0xFFFBBF24) else Color(0xFFD97706),
-            containerColor = if (isDark) Color(0xFF2E2212) else Color(0xFFFFF4E0),
-        )
-
-        else -> TemplateVisual(
-            icon = Icons.Outlined.BugReport,
-            tint = if (isDark) Color(0xFFA78BFA) else Color(0xFF7C3AED),
-            containerColor = if (isDark) Color(0xFF241B3A) else Color(0xFFF2ECFF),
-        )
+    val neutralTint = DawnPalette.textSecondary()
+    val neutralContainer = DawnPalette.bgSurfaceSubtle()
+    val icon = when (slotId) {
+        "planner" -> Icons.Outlined.Architecture
+        "coder" -> Icons.Outlined.Code
+        "reviewer" -> Icons.Outlined.FactCheck
+        else -> Icons.Outlined.BugReport
     }
+    return TemplateVisual(
+        icon = icon,
+        tint = neutralTint,
+        containerColor = neutralContainer,
+    )
 }
 
 private fun shortModelLabel(modelId: String): String = when (modelId) {

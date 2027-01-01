@@ -1,11 +1,15 @@
 package com.huayu.agent.feature.chat
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -56,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -72,7 +77,6 @@ import com.huayu.agent.design.DawnListRow
 import com.huayu.agent.design.DawnModelChip
 import com.huayu.agent.design.DawnPalette
 import com.huayu.agent.design.DawnProcessToggleRow
-import com.huayu.agent.design.DawnScrollableChipRow
 import com.huayu.agent.design.DawnSectionGroup
 import com.huayu.agent.design.DawnSpacing
 import com.huayu.agent.design.DawnSwitchRow
@@ -87,7 +91,7 @@ import kotlinx.coroutines.launch
  * Top bar is owned by `MainActivity` (`DawnFloatingTopBar`); this screen renders only the
  * airy conversation canvas, floating composer capsule, and `+` extension / model / key sheets.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ChatWorkbenchScreen(
     rpcClient: CoreRpcClient? = null,
@@ -272,24 +276,30 @@ fun ChatWorkbenchScreen(
         )
 
         if (state.messages.isEmpty()) {
-            Column(
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
+                contentAlignment = Alignment.Center,
             ) {
                 DawnEmptyState(
                     icon = Icons.Outlined.AutoAwesome,
                     title = stringResource(R.string.chat_welcome_heading),
-                )
-                DawnScrollableChipRow(
-                    options = quickPrompts,
-                    selected = null,
-                    labelOf = { it },
-                    onSelect = { prompt -> submitPrompt(prompt) },
-                    contentPadding = PaddingValues(horizontal = DawnSpacing.screenH),
-                )
+                ) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        quickPrompts.forEach { prompt ->
+                            QuickPromptPill(
+                                text = prompt,
+                                onClick = { submitPrompt(prompt) },
+                            )
+                        }
+                    }
+                }
             }
         } else {
             LazyColumn(
@@ -486,7 +496,7 @@ private fun UserMessageBubble(item: ChatMessageItem) {
                             if (expanded) R.string.chat_bubble_collapse else R.string.chat_bubble_expand,
                         ),
                         style = DawnTextStyles.compactLabel,
-                        color = DawnPalette.accent(),
+                        color = DawnPalette.textSecondary(),
                     )
                     Icon(
                         imageVector = if (expanded) {
@@ -495,7 +505,7 @@ private fun UserMessageBubble(item: ChatMessageItem) {
                             Icons.Outlined.KeyboardArrowDown
                         },
                         contentDescription = null,
-                        tint = DawnPalette.accent(),
+                        tint = DawnPalette.textSecondary(),
                         modifier = Modifier.size(14.dp),
                     )
                 }
@@ -793,7 +803,7 @@ private fun ModelPickerSheet(
                         Icon(
                             imageVector = Icons.Outlined.AutoAwesome,
                             contentDescription = null,
-                            tint = if (autoRoute) DawnPalette.accent() else DawnPalette.textSecondary(),
+                            tint = if (autoRoute) DawnPalette.textPrimary() else DawnPalette.textSecondary(),
                             modifier = Modifier.size(20.dp),
                         )
                     },
@@ -802,7 +812,7 @@ private fun ModelPickerSheet(
                             Icon(
                                 imageVector = Icons.Outlined.Check,
                                 contentDescription = null,
-                                tint = DawnPalette.accent(),
+                                tint = DawnPalette.textPrimary(),
                                 modifier = Modifier.size(18.dp),
                             )
                         }
@@ -829,7 +839,7 @@ private fun ModelPickerSheet(
                                     Icon(
                                         imageVector = Icons.Outlined.Check,
                                         contentDescription = null,
-                                        tint = DawnPalette.accent(),
+                                        tint = DawnPalette.textPrimary(),
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
@@ -860,5 +870,33 @@ private fun ModelPickerSheet(
             }
             Spacer(modifier = Modifier.height(DawnSpacing.xs))
         }
+    }
+}
+
+@Composable
+private fun QuickPromptPill(
+    text: String,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(DawnCorners.pill)
+    Box(
+        modifier = Modifier
+            .clip(shape)
+            .background(DawnPalette.bgSurface())
+            .border(0.5.dp, DawnPalette.borderHairline(), shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = DawnTextStyles.compactLabel.copy(
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+            ),
+            color = DawnPalette.textSecondary(),
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }

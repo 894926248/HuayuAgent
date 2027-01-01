@@ -3,9 +3,11 @@ package com.huayu.agent
 import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import android.os.LocaleList
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -59,8 +61,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -184,10 +186,28 @@ class MainActivity : ComponentActivity() {
 
             val view = LocalView.current
             if (!view.isInEditMode) {
-                SideEffect {
-                    val controller = WindowCompat.getInsetsController(window, view)
-                    controller.isAppearanceLightStatusBars = !darkTheme
-                    controller.isAppearanceLightNavigationBars = !darkTheme
+                DisposableEffect(darkTheme) {
+                    val transparent = AndroidColor.TRANSPARENT
+                    enableEdgeToEdge(
+                        statusBarStyle = if (darkTheme) {
+                            SystemBarStyle.dark(transparent)
+                        } else {
+                            SystemBarStyle.light(transparent, transparent)
+                        },
+                        navigationBarStyle = if (darkTheme) {
+                            SystemBarStyle.dark(transparent)
+                        } else {
+                            SystemBarStyle.light(transparent, transparent)
+                        },
+                    )
+                    val applySystemBars = {
+                        val controller = WindowCompat.getInsetsController(window, view)
+                        controller.isAppearanceLightStatusBars = !darkTheme
+                        controller.isAppearanceLightNavigationBars = !darkTheme
+                    }
+                    applySystemBars()
+                    window.decorView.post { applySystemBars() }
+                    onDispose {}
                 }
             }
 
@@ -446,7 +466,7 @@ private fun HuayuAgentShell(
                             Icon(
                                 imageVector = Icons.Outlined.CloudDownload,
                                 contentDescription = stringResource(R.string.app_settings_row_runtime),
-                                tint = if (hyRuntimeInstalled) DawnPalette.textSecondary() else DawnPalette.accent(),
+                                tint = DawnPalette.textSecondary(),
                                 modifier = Modifier.size(20.dp),
                             )
                         }
@@ -591,15 +611,22 @@ private fun AppDrawerContent(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
+                val drawerProjectsTitle = stringResource(R.string.app_drawer_projects)
+                val drawerProjectsSubtitle = if (activeProjectLabel == drawerProjectsTitle) {
+                    stringResource(R.string.app_drawer_projects_subtitle_default)
+                } else {
+                    activeProjectLabel
+                }
+
                 DawnListRow(
-                    title = stringResource(R.string.app_drawer_projects),
-                    subtitle = activeProjectLabel,
+                    title = drawerProjectsTitle,
+                    subtitle = drawerProjectsSubtitle,
                     leading = {
                         Icon(
                             imageVector = Icons.Outlined.Folder,
                             contentDescription = null,
                             tint = DawnPalette.textSecondary(),
-                            modifier = Modifier.size(19.dp),
+                            modifier = Modifier.size(20.dp),
                         )
                     },
                     showChevron = true,
@@ -613,7 +640,7 @@ private fun AppDrawerContent(
                             imageVector = Icons.Outlined.Hub,
                             contentDescription = null,
                             tint = DawnPalette.textSecondary(),
-                            modifier = Modifier.size(19.dp),
+                            modifier = Modifier.size(20.dp),
                         )
                     },
                     showChevron = true,
@@ -655,6 +682,8 @@ private fun AppDrawerContent(
             ) {
                 DawnIconBadge(
                     icon = Icons.Outlined.AutoAwesome,
+                    tint = DawnPalette.textSecondary(),
+                    containerColor = DawnPalette.bgSurfaceSubtle(),
                     cornerRadius = DawnCorners.chip,
                 )
                 Text(

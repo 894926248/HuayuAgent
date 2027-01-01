@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="items_tab_projects">项目</string>
-    <string name="items_tab_templates">模板</string>
+    <string name="items_tab_templates">协作模板</string>
     <string name="items_tab_tasks">任务</string>
     <string name="items_tab_decisions">待决策</string>
     <string name="items_tab_decisions_count">待决策 (%1$d)</string>
 
     <string name="items_projects_header">本地项目</string>
     <string name="items_projects_create">新建项目</string>
-    <string name="items_projects_active">当前</string>
+    <string name="items_projects_active">当前项目</string>
     <string name="items_projects_switch">切换</string>
     <string name="items_projects_set_active">设为当前项目</string>
     <string name="items_projects_empty_title">还没有本地项目</string>
@@ -59,8 +59,8 @@
     <string name="items_template_revision_value">v%1$d</string>
 
     <string name="items_task_todo_header">待办清单</string>
-    <string name="items_task_show_bilingual">双语</string>
-    <string name="items_task_single_language">单语</string>
+    <string name="items_task_show_bilingual">显示双语</string>
+    <string name="items_task_single_language">仅显示当前语言</string>
     <string name="items_task_empty_title">暂无任务</string>
     <string name="items_task_state_draft">草稿</string>
     <string name="items_task_state_queued">排队中</string>

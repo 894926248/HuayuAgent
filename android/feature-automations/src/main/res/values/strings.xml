@@ -13,12 +13,12 @@
     <string name="auto_status_paused">Paused</string>
     <string name="auto_trigger_label">When to run</string>
     <string name="auto_trigger_cron">Schedule</string>
-    <string name="auto_trigger_once">Once</string>
-    <string name="auto_trigger_event">Event</string>
+    <string name="auto_trigger_once">Run once</string>
+    <string name="auto_trigger_event">On event</string>
     <string name="auto_action_label">What to do</string>
-    <string name="auto_action_notify">Ask AI</string>
+    <string name="auto_action_notify">Notify AI</string>
     <string name="auto_action_script">Run script</string>
-    <string name="auto_action_script_notify">Script &amp; AI</string>
+    <string name="auto_action_script_notify">Run script &amp; notify</string>
     <string name="auto_name_label">Rule name</string>
     <string name="auto_name_placeholder">e.g. Morning repo digest</string>
     <string name="auto_preset_daily_9">Daily 09:00</string>

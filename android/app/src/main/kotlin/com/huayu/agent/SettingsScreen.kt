@@ -14,11 +14,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BatteryChargingFull
@@ -49,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -59,13 +63,12 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.huayu.agent.bridge.contracts.CredentialRef
 import com.huayu.agent.debugapi.DebugSession
-import com.huayu.agent.design.DawnBadgeTone
 import com.huayu.agent.design.DawnCorners
 import com.huayu.agent.design.DawnInlineErrorBanner
 import com.huayu.agent.design.DawnListRow
 import com.huayu.agent.design.DawnPalette
 import com.huayu.agent.design.DawnSectionGroup
-import com.huayu.agent.design.DawnStatusBadge
+import com.huayu.agent.design.DawnSpacing
 import com.huayu.agent.design.DawnSwitchRow
 import com.huayu.agent.design.DawnTextStyles
 import com.huayu.agent.platform.exec.HyCliCatalog
@@ -599,7 +602,7 @@ fun SettingsScreen(
                     },
                     showChevron = true,
                     showDivider = true,
-                    dividerStartIndent = 46.dp,
+                    dividerStartIndent = 48.dp,
                     onClick = { activeSheet = SettingsSheetRoute.Language },
                 )
                 DawnSwitchRow(
@@ -607,7 +610,9 @@ fun SettingsScreen(
                     leadingIcon = Icons.Outlined.DarkMode,
                     checked = darkTheme,
                     onCheckedChange = { onToggleTheme() },
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                    modifier = Modifier
+                        .heightIn(min = DawnSpacing.rowMinHeight)
+                        .padding(horizontal = 16.dp),
                 )
             }
         }
@@ -619,7 +624,7 @@ fun SettingsScreen(
                     title = stringResource(R.string.app_storage_title),
                     leading = { SettingsRowIcon(Icons.Outlined.FolderCopy) },
                     trailing = {
-                        DawnStatusBadge(
+                        SettingsStatusText(
                             text = stringResource(
                                 if (storageGranted) {
                                     R.string.app_storage_granted_badge
@@ -627,12 +632,13 @@ fun SettingsScreen(
                                     R.string.app_storage_missing_badge
                                 },
                             ),
-                            tone = if (storageGranted) DawnBadgeTone.Success else DawnBadgeTone.Warning,
+                            dotColor = if (storageGranted) DawnPalette.success() else DawnPalette.warning(),
+                            muted = false,
                         )
                     },
                     showChevron = true,
                     showDivider = true,
-                    dividerStartIndent = 46.dp,
+                    dividerStartIndent = 48.dp,
                     onClick = {
                         launchAllFilesAccessSettings(context)
                         storageGranted = hasAllFilesAccess()
@@ -642,7 +648,7 @@ fun SettingsScreen(
                     title = stringResource(R.string.app_settings_row_runtime),
                     leading = { SettingsRowIcon(Icons.Outlined.CloudDownload) },
                     trailing = {
-                        DawnStatusBadge(
+                        SettingsStatusText(
                             text = stringResource(
                                 if (hyRuntimeInstalled) {
                                     R.string.app_hyruntime_entry_ready
@@ -650,19 +656,20 @@ fun SettingsScreen(
                                     R.string.app_hyruntime_entry_pending
                                 },
                             ),
-                            tone = if (hyRuntimeInstalled) DawnBadgeTone.Success else DawnBadgeTone.Neutral,
+                            dotColor = if (hyRuntimeInstalled) DawnPalette.success() else null,
+                            muted = !hyRuntimeInstalled,
                         )
                     },
                     showChevron = true,
                     showDivider = true,
-                    dividerStartIndent = 46.dp,
+                    dividerStartIndent = 48.dp,
                     onClick = onOpenHyRuntimeSheet,
                 )
                 DawnListRow(
                     title = stringResource(R.string.app_settings_row_privilege),
                     leading = { SettingsRowIcon(Icons.Outlined.Security) },
                     trailing = {
-                        DawnStatusBadge(
+                        SettingsStatusText(
                             text = stringResource(
                                 if (privilegeReady) {
                                     R.string.app_hyzuku_status_ready
@@ -670,12 +677,13 @@ fun SettingsScreen(
                                     R.string.app_hyzuku_status_inactive
                                 },
                             ),
-                            tone = if (privilegeReady) DawnBadgeTone.Success else DawnBadgeTone.Neutral,
+                            dotColor = if (privilegeReady) DawnPalette.success() else null,
+                            muted = !privilegeReady,
                         )
                     },
                     showChevron = true,
                     showDivider = true,
-                    dividerStartIndent = 46.dp,
+                    dividerStartIndent = 48.dp,
                     onClick = { activeSheet = SettingsSheetRoute.Privilege },
                 )
                 DawnListRow(
@@ -695,30 +703,29 @@ fun SettingsScreen(
                     leading = { SettingsRowIcon(Icons.Outlined.Terminal) },
                     trailing = {
                         if (installedCliCount > 0) {
-                            DawnStatusBadge(
+                            SettingsStatusText(
                                 text = installedCliCount.toString(),
-                                tone = DawnBadgeTone.Success,
+                                muted = false,
                             )
                         }
                     },
                     showChevron = true,
                     showDivider = true,
-                    dividerStartIndent = 46.dp,
+                    dividerStartIndent = 48.dp,
                     onClick = { activeSheet = SettingsSheetRoute.CliHub },
                 )
                 DawnListRow(
                     title = stringResource(R.string.app_settings_row_accounts),
                     leading = { SettingsRowIcon(Icons.Outlined.Group) },
                     trailing = {
-                        Text(
+                        SettingsStatusText(
                             text = stringResource(R.string.app_accounts_count_empty),
-                            style = DawnTextStyles.captionText,
-                            color = DawnPalette.textMuted(),
+                            muted = true,
                         )
                     },
                     showChevron = true,
                     showDivider = true,
-                    dividerStartIndent = 46.dp,
+                    dividerStartIndent = 48.dp,
                     onClick = { activeSheet = SettingsSheetRoute.Accounts },
                 )
                 DawnListRow(
@@ -745,7 +752,7 @@ fun SettingsScreen(
                     },
                     showChevron = true,
                     showDivider = true,
-                    dividerStartIndent = 46.dp,
+                    dividerStartIndent = 48.dp,
                     onClick = { activeSheet = SettingsSheetRoute.Updates },
                 )
                 DawnListRow(
@@ -758,9 +765,10 @@ fun SettingsScreen(
                     leading = { SettingsRowIcon(Icons.Outlined.Info) },
                     trailing = {
                         if (debugUnlocked) {
-                            DawnStatusBadge(
+                            SettingsStatusText(
                                 text = stringResource(R.string.app_debug_status_unlocked),
-                                tone = DawnBadgeTone.Success,
+                                dotColor = DawnPalette.success(),
+                                muted = false,
                             )
                         } else {
                             Text(
@@ -860,8 +868,36 @@ private fun SettingsRowIcon(icon: ImageVector) {
         imageVector = icon,
         contentDescription = null,
         tint = DawnPalette.textSecondary(),
-        modifier = Modifier.size(19.dp),
+        modifier = Modifier.size(20.dp),
     )
+}
+
+@Composable
+private fun SettingsStatusText(
+    text: String,
+    dotColor: Color? = null,
+    muted: Boolean = false,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (dotColor != null) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(dotColor.copy(alpha = 0.85f)),
+            )
+        }
+        Text(
+            text = text,
+            style = DawnTextStyles.captionText,
+            color = if (muted) DawnPalette.textMuted() else DawnPalette.textSecondary(),
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
 }
 
 private fun applyCliProgress(

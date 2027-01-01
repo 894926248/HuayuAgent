@@ -3,21 +3,22 @@
     <string name="app_name">HuayuAgent</string>
     <string name="app_nav_chat">Chat</string>
     <string name="app_nav_projects">Projects</string>
-    <string name="app_nav_workers">Agents</string>
+    <string name="app_nav_workers">Subagents</string>
     <string name="app_nav_automations">Schedules</string>
-    <string name="app_nav_artifacts">Files</string>
+    <string name="app_nav_artifacts">Artifacts</string>
     <string name="app_nav_settings">Me</string>
     <string name="app_nav_browser">Browser</string>
 
     <string name="app_action_theme">Toggle theme</string>
     <string name="app_action_new_chat">New chat</string>
-    <string name="app_action_all_artifacts">All files</string>
+    <string name="app_action_all_artifacts">All artifacts</string>
     <string name="app_action_open_drawer">Open menu</string>
     <string name="app_action_back">Back</string>
 
     <string name="app_drawer_new_chat">New chat</string>
     <string name="app_drawer_projects">Projects</string>
-    <string name="app_drawer_agents">Agents</string>
+    <string name="app_drawer_projects_subtitle_default">Local workspace</string>
+    <string name="app_drawer_agents">Subagents</string>
     <string name="app_drawer_history_today">Today</string>
     <string name="app_drawer_history_empty">No recent conversations yet</string>
 

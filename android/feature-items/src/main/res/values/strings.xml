@@ -59,8 +59,8 @@
     <string name="items_template_revision_value">v%1$d</string>
 
     <string name="items_task_todo_header">Checklist</string>
-    <string name="items_task_show_bilingual">Bilingual</string>
-    <string name="items_task_single_language">Single</string>
+    <string name="items_task_show_bilingual">Show bilingual</string>
+    <string name="items_task_single_language">Single language</string>
     <string name="items_task_empty_title">No tasks yet</string>
     <string name="items_task_state_draft">Draft</string>
     <string name="items_task_state_queued">Queued</string>

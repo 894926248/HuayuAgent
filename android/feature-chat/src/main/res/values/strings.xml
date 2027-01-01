@@ -1,18 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="chat_welcome_heading">What shall we do today?</string>
-    <string name="chat_quick_prompt_plan">Draft plan</string>
-    <string name="chat_quick_prompt_review">Recent changes</string>
-    <string name="chat_quick_prompt_status">Active tasks</string>
-    <string name="chat_quick_prompt_docs">Organize docs</string>
-    <string name="chat_composer_placeholder">Ask anything or describe a task…</string>
+    <string name="chat_quick_prompt_plan">Draft execution plan</string>
+    <string name="chat_quick_prompt_review">Review recent changes</string>
+    <string name="chat_quick_prompt_status">View active tasks</string>
+    <string name="chat_quick_prompt_docs">Organize current docs</string>
+    <string name="chat_composer_placeholder">Send a message or describe your task…</string>
     <string name="chat_composer_streaming_placeholder">Replying…</string>
     <string name="chat_model_auto">Auto</string>
     <string name="chat_action_remove_attachment">Remove attachment</string>
     <string name="chat_bubble_expand">Expand</string>
     <string name="chat_bubble_collapse">Collapse</string>
     <string name="chat_process_count">%1$d steps</string>
-    <string name="chat_process_active">Running tools…</string>
+    <string name="chat_process_active">Calling tools…</string>
     <string name="chat_reasoning_title">Thinking</string>
     <string name="chat_step_sending">Preparing reply…</string>
     <string name="chat_step_failed">Request failed</string>

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="artifacts_title">Files</string>
-    <string name="artifacts_search_placeholder">Search files</string>
+    <string name="artifacts_title">Artifacts</string>
+    <string name="artifacts_search_placeholder">Search artifacts</string>
     <string name="artifacts_filter_all">All</string>
     <string name="artifacts_filter_markdown">Docs</string>
     <string name="artifacts_filter_code">Code</string>
@@ -21,7 +21,7 @@
     <string name="artifacts_exported_notice">Export requested: %1$s</string>
     <string name="artifacts_unsafe_path">This file path cannot be opened.</string>
     <string name="artifacts_delete_title">Delete file?</string>
-    <string name="artifacts_delete_body">Remove %1$s from your library?</string>
+    <string name="artifacts_delete_body">Remove %1$s from your artifacts?</string>
     <string name="artifacts_delete_confirm">Delete</string>
     <string name="artifacts_image_meta">Image preview (%1$s)</string>
     <string name="artifacts_details_header">File details</string>

@@ -69,7 +69,6 @@ import com.huayu.agent.design.DawnBottomSheet
 import com.huayu.agent.design.DawnButtonState
 import com.huayu.agent.design.DawnCorners
 import com.huayu.agent.design.DawnEmptyState
-import com.huayu.agent.design.DawnIconBadge
 import com.huayu.agent.design.DawnInlineErrorBanner
 import com.huayu.agent.design.DawnListRow
 import com.huayu.agent.design.DawnMotion
@@ -359,13 +358,14 @@ private fun AutomationRuleRow(
         title = rule.name,
         subtitle = subtitle,
         showDivider = showDivider,
-        dividerStartIndent = 62.dp,
+        dividerStartIndent = 48.dp,
         onClick = onClick,
         leading = {
-            DawnIconBadge(
-                icon = triggerIcon(rule.triggerKind),
-                tint = if (rule.enabled) DawnPalette.accent() else DawnPalette.textMuted(),
-                containerColor = if (rule.enabled) DawnPalette.accentSoft() else DawnPalette.bgSurfaceSubtle(),
+            Icon(
+                imageVector = triggerIcon(rule.triggerKind),
+                contentDescription = null,
+                tint = if (rule.enabled) DawnPalette.textSecondary() else DawnPalette.textMuted(),
+                modifier = Modifier.size(20.dp),
             )
         },
         trailing = {
@@ -397,17 +397,17 @@ private fun DawnFloatingAddButton(
         Modifier
     } else {
         Modifier.shadow(
-            elevation = 8.dp,
+            elevation = 6.dp,
             shape = CircleShape,
-            ambientColor = DawnPalette.accent().copy(alpha = 0.28f),
-            spotColor = DawnPalette.accent().copy(alpha = 0.34f),
+            ambientColor = Color.Black.copy(alpha = 0.14f),
+            spotColor = Color.Black.copy(alpha = 0.20f),
         )
     }
 
     Surface(
         shape = CircleShape,
-        color = DawnPalette.accent(),
-        border = if (isDark) BorderStroke(0.5.dp, Color.White.copy(alpha = 0.16f)) else null,
+        color = DawnPalette.actionCircleBg(),
+        border = null,
         tonalElevation = 0.dp,
         modifier = modifier
             .size(56.dp)
@@ -426,7 +426,7 @@ private fun DawnFloatingAddButton(
             Icon(
                 imageVector = Icons.Rounded.Add,
                 contentDescription = null,
-                tint = Color.White,
+                tint = DawnPalette.actionCircleFg(),
                 modifier = Modifier.size(26.dp),
             )
         }
@@ -441,11 +441,17 @@ private fun DawnPillSwitch(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    val accent = DawnPalette.accent()
+    val activeTrack = DawnPalette.actionCircleBg()
+    val activeThumb = DawnPalette.actionCircleFg()
     val trackColor by animateColorAsState(
-        targetValue = if (checked) accent else DawnPalette.switchTrackOff(),
+        targetValue = if (checked) activeTrack else DawnPalette.switchTrackOff(),
         animationSpec = tween(DawnMotion.BANNER_ENTER_MS, easing = DawnMotion.CrispOut),
         label = "auto_sw_track",
+    )
+    val thumbColor by animateColorAsState(
+        targetValue = if (checked) activeThumb else Color.White,
+        animationSpec = tween(DawnMotion.BANNER_ENTER_MS, easing = DawnMotion.CrispOut),
+        label = "auto_sw_thumb_color",
     )
     val thumbOffset by animateDpAsState(
         targetValue = if (checked) 20.dp else 2.dp,
@@ -467,7 +473,7 @@ private fun DawnPillSwitch(
                 .offset(x = thumbOffset)
                 .size(22.dp)
                 .clip(CircleShape)
-                .background(Color.White),
+                .background(thumbColor),
         )
     }
 }
@@ -652,14 +658,14 @@ private fun CreateAutomationSheet(
             )
 
             Surface(
-                color = DawnPalette.accentSoft(),
+                color = DawnPalette.bgSurfaceSubtle(),
                 shape = RoundedCornerShape(DawnCorners.banner),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
                     text = stringResource(R.string.auto_preview_label, previewNextRun),
                     style = DawnTextStyles.inlineBanner,
-                    color = DawnPalette.accent(),
+                    color = DawnPalette.textSecondary(),
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                 )
             }
@@ -751,7 +757,7 @@ private fun AutomationDetailSheet(
                 )
                 DawnStatusBadge(
                     text = actionModeLabel(rule.actionMode),
-                    tone = DawnBadgeTone.Info,
+                    tone = DawnBadgeTone.Neutral,
                 )
             }
 

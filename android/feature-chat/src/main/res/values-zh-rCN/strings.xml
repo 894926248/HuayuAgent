@@ -1,18 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="chat_welcome_heading">今天一起完成什么？</string>
-    <string name="chat_quick_prompt_plan">生成计划</string>
-    <string name="chat_quick_prompt_review">查近期改动</string>
-    <string name="chat_quick_prompt_status">看进行中</string>
-    <string name="chat_quick_prompt_docs">整理文档</string>
-    <string name="chat_composer_placeholder">发消息或描述任务…</string>
+    <string name="chat_quick_prompt_plan">生成执行计划</string>
+    <string name="chat_quick_prompt_review">检查近期改动</string>
+    <string name="chat_quick_prompt_status">查看进行中任务</string>
+    <string name="chat_quick_prompt_docs">整理当前文档</string>
+    <string name="chat_composer_placeholder">发送消息或描述你的任务…</string>
     <string name="chat_composer_streaming_placeholder">正在回复中…</string>
     <string name="chat_model_auto">Auto</string>
     <string name="chat_action_remove_attachment">移除附件</string>
     <string name="chat_bubble_expand">展开</string>
     <string name="chat_bubble_collapse">收起</string>
     <string name="chat_process_count">%1$d 次任务进程</string>
-    <string name="chat_process_active">工具调用中…</string>
+    <string name="chat_process_active">正在调用工具…</string>
     <string name="chat_reasoning_title">思考过程</string>
     <string name="chat_step_sending">正在准备回复…</string>
     <string name="chat_step_failed">请求未完成</string>
@@ -31,7 +31,7 @@
     <string name="chat_sheet_models_keys">模型与密钥</string>
     <string name="chat_sheet_models_keys_desc">切换可用渠道或添加新密钥</string>
     <string name="chat_sheet_select_model">选择模型</string>
-    <string name="chat_sheet_compaction_title">上下文压缩（实验）</string>
+    <string name="chat_sheet_compaction_title">上下文压缩（实验性）</string>
     <string name="chat_sheet_compaction_desc">默认关闭，开启后精简较早对话</string>
     <string name="chat_model_picker_title">选择模型</string>
     <string name="chat_model_auto_desc">按当前健康密钥自动路由</string>
@@ -42,11 +42,11 @@
     <string name="chat_key_pool_section_policy">路由与上下文</string>
     <string name="chat_key_pool_section_keys">已托管密钥</string>
     <string name="chat_key_pool_empty_hint">暂未配置密钥，点击下方添加</string>
-    <string name="chat_key_pool_auto_rotate">限流自动切换</string>
+    <string name="chat_key_pool_auto_rotate">遇到限流时自动切换</string>
     <string name="chat_key_pool_auto_rotate_desc">遇到额度限制时自动切换到下一个可用密钥</string>
-    <string name="chat_key_pool_channel_fallback">异常自动备用切换</string>
+    <string name="chat_key_pool_channel_fallback">临时异常时切换备用渠道</string>
     <string name="chat_key_pool_channel_fallback_desc">仅在服务繁忙时切换；明确的参数错误不重试</string>
-    <string name="chat_key_pool_compaction_title">上下文压缩（实验）</string>
+    <string name="chat_key_pool_compaction_title">上下文压缩（实验性）</string>
     <string name="chat_key_pool_compaction_desc">默认关闭；开启后压缩较早轮次并保留工具配对</string>
     <string name="chat_key_pool_add_toggle">添加密钥</string>
     <string name="chat_key_pool_channel_label">渠道</string>
