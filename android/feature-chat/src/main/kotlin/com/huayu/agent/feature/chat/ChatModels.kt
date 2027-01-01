@@ -59,6 +59,7 @@ data class NamedKeyEntry(
     val alias: String,
     val credentialRef: CredentialRef,
     val endpointUrl: String,
+    val modelId: String = "",
     val healthy: Boolean = true,
 ) {
     val endpointHost: String
@@ -77,71 +78,33 @@ data class KeyPoolPolicy(
 data class ChatUiState(
     val messages: List<ChatMessageItem> = emptyList(),
     val composerText: String = "",
-    val activeChannel: String = "openai",
-    val activeModel: String = "gpt-4.1",
-    val autoRoute: Boolean = true,
+    val activeChannel: String? = null,
+    val activeModel: String? = null,
     val isStreaming: Boolean = false,
     val activeRunId: String? = null,
     val errorMessage: String? = null,
     val attachedFiles: List<String> = emptyList(),
-    val keyPool: List<NamedKeyEntry> = defaultKeyPool(),
+    val keyPool: List<NamedKeyEntry> = emptyList(),
     val policy: KeyPoolPolicy = KeyPoolPolicy(),
     val showAttachSheet: Boolean = false,
     val showModelSheet: Boolean = false,
     val showKeyPoolSheet: Boolean = false,
 )
 
-private fun defaultKeyPool(): List<NamedKeyEntry> = listOf(
-    NamedKeyEntry(
-        id = "key_openai_primary",
-        channel = "openai",
-        alias = "primary",
-        credentialRef = CredentialRef("vault/openai/primary"),
-        endpointUrl = "https://api.openai.com/v1",
-        healthy = true,
-    ),
-    NamedKeyEntry(
-        id = "key_anthropic_main",
-        channel = "anthropic",
-        alias = "workspace",
-        credentialRef = CredentialRef("vault/anthropic/workspace"),
-        endpointUrl = "https://api.anthropic.com/v1",
-        healthy = true,
-    ),
-    NamedKeyEntry(
-        id = "key_gemini_backup",
-        channel = "gemini",
-        alias = "fallback",
-        credentialRef = CredentialRef("vault/gemini/fallback"),
-        endpointUrl = "https://generativelanguage.googleapis.com/v1beta",
-        healthy = true,
-    ),
-)
-
-internal fun defaultModelForChannel(channel: String): String = when (channel.lowercase()) {
-    "anthropic" -> "claude-sonnet-4"
-    "gemini" -> "gemini-2.5-pro"
-    else -> "gpt-4.1"
-}
-
-internal fun displayModelName(modelId: String): String = when (modelId) {
-    "gpt-4.1" -> "GPT-4.1"
-    "claude-sonnet-4" -> "Claude Sonnet 4"
-    "gemini-2.5-pro" -> "Gemini 2.5 Pro"
-    else -> modelId
-}
-
-internal fun availableModelsForPool(pool: List<NamedKeyEntry>): List<ModelOption> {
-    val channels = pool.map { it.channel.trim() }.filter { it.isNotEmpty() }.distinct()
-    return channels.map { channel ->
-        val modelId = defaultModelForChannel(channel)
-        ModelOption(
-            channel = channel,
-            modelId = modelId,
-            displayName = displayModelName(modelId),
-        )
-    }
-}
+internal fun availableModelsForPool(pool: List<NamedKeyEntry>): List<ModelOption> =
+    pool.mapNotNull { entry ->
+        val channel = entry.channel.trim()
+        val modelId = entry.modelId.trim()
+        if (channel.isEmpty() || modelId.isEmpty()) {
+            null
+        } else {
+            ModelOption(
+                channel = channel,
+                modelId = modelId,
+                displayName = modelId,
+            )
+        }
+    }.distinctBy { it.channel to it.modelId }
 
 /**
  * Thin `core-rpc` command dispatcher for `feature-chat`.

@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,10 +37,10 @@ import com.huayu.agent.design.DawnBottomSheet
 import com.huayu.agent.design.DawnDialog
 import com.huayu.agent.design.DawnGhostButton
 import com.huayu.agent.design.DawnGroupDivider
+import com.huayu.agent.design.DawnInlineErrorBanner
 import com.huayu.agent.design.DawnListRow
 import com.huayu.agent.design.DawnPalette
 import com.huayu.agent.design.DawnProcessToggleRow
-import com.huayu.agent.design.DawnScrollableChipRow
 import com.huayu.agent.design.DawnSectionGroup
 import com.huayu.agent.design.DawnSpacing
 import com.huayu.agent.design.DawnStatusBadge
@@ -209,7 +208,10 @@ internal fun TemplateSlotSheet(
 ) {
     val slotName = slot.nameResId?.let { stringResource(it) } ?: slot.roleLabel
     val slotDesc = slot.descResId?.let { stringResource(it) }.orEmpty()
+    val unassignedLabel = stringResource(R.string.items_template_model_unassigned)
+    val catalogEmptyNotice = stringResource(R.string.items_template_catalog_empty)
     var showTechDetails by remember(slot.slotId) { mutableStateOf(false) }
+    var sheetNotice by remember(slot.slotId) { mutableStateOf<String?>(null) }
 
     DawnBottomSheet(
         onDismissRequest = onDismiss,
@@ -255,7 +257,7 @@ internal fun TemplateSlotSheet(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = slot.modelId,
+                        text = slot.modelId.trim().ifEmpty { unassignedLabel },
                         style = DawnTextStyles.captionText,
                         color = DawnPalette.textSecondary(),
                         maxLines = 1,
@@ -277,18 +279,22 @@ internal fun TemplateSlotSheet(
 
             Column(verticalArrangement = Arrangement.spacedBy(DawnSpacing.sm)) {
                 Text(
-                    text = stringResource(R.string.items_template_sheet_model_label),
-                    style = DawnTextStyles.sectionHeader,
-                    color = DawnPalette.textSecondary(),
+                    text = stringResource(R.string.items_template_sheet_model_empty),
+                    style = DawnTextStyles.captionText,
+                    color = DawnPalette.textMuted(),
                     modifier = Modifier.padding(horizontal = DawnSpacing.screenH),
                 )
-                DawnScrollableChipRow(
-                    options = SUPPORTED_TEMPLATE_MODELS,
-                    selected = slot.modelId,
-                    labelOf = { it },
-                    onSelect = onSelectModel,
-                    useAccentSelection = true,
-                    contentPadding = PaddingValues(horizontal = DawnSpacing.screenH),
+                DawnTextField(
+                    value = slot.modelId,
+                    onValueChange = {
+                        sheetNotice = null
+                        onSelectModel(it)
+                    },
+                    label = stringResource(R.string.items_template_sheet_model_label),
+                    placeholder = stringResource(R.string.items_template_sheet_model_placeholder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = DawnSpacing.screenH),
                 )
             }
 
@@ -376,6 +382,12 @@ internal fun TemplateSlotSheet(
                 }
             }
 
+            DawnInlineErrorBanner(
+                message = sheetNotice,
+                onDismiss = { sheetNotice = null },
+                modifier = Modifier.padding(horizontal = DawnSpacing.screenH),
+            )
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -385,13 +397,19 @@ internal fun TemplateSlotSheet(
                 DawnGhostButton(
                     text = stringResource(R.string.items_template_reset),
                     icon = Icons.Rounded.RestartAlt,
-                    onClick = onReset,
+                    onClick = {
+                        sheetNotice = null
+                        onReset()
+                    },
                 )
                 DawnActionButton(
                     text = stringResource(R.string.items_template_autofill),
                     icon = Icons.Rounded.AutoAwesome,
                     modifier = Modifier.weight(1f),
-                    onClick = onAutoFill,
+                    onClick = {
+                        sheetNotice = catalogEmptyNotice
+                        onAutoFill()
+                    },
                 )
             }
             Spacer(modifier = Modifier.height(DawnSpacing.xs))

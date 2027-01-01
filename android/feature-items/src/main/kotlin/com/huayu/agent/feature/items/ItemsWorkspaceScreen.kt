@@ -132,7 +132,7 @@ fun ItemsWorkspaceScreen(
                 BotTemplateSlot(
                     slotId = "planner",
                     roleLabel = "",
-                    modelId = "gpt-4.1",
+                    modelId = "",
                     contextWindow = null,
                     maxOutput = null,
                     refPrice = null,
@@ -143,7 +143,7 @@ fun ItemsWorkspaceScreen(
                 BotTemplateSlot(
                     slotId = "coder",
                     roleLabel = "",
-                    modelId = "claude-sonnet-4",
+                    modelId = "",
                     contextWindow = null,
                     maxOutput = null,
                     refPrice = null,
@@ -154,7 +154,7 @@ fun ItemsWorkspaceScreen(
                 BotTemplateSlot(
                     slotId = "reviewer",
                     roleLabel = "",
-                    modelId = "gemini-2.5-pro",
+                    modelId = "",
                     contextWindow = null,
                     maxOutput = null,
                     refPrice = null,
@@ -165,7 +165,7 @@ fun ItemsWorkspaceScreen(
                 BotTemplateSlot(
                     slotId = "tester",
                     roleLabel = "",
-                    modelId = "claude-sonnet-4",
+                    modelId = "",
                     contextWindow = null,
                     maxOutput = null,
                     refPrice = null,
@@ -297,12 +297,12 @@ fun ItemsWorkspaceScreen(
                 showAutoFillNotice = showAutoFillNotice,
                 onSelectCategory = { selectedTemplateCategory = it },
                 onAutoFill = {
-                    templateSlots = applyCatalogAutoFill(templateSlots)
                     showAutoFillNotice = true
                 },
                 onReset = {
                     templateSlots = templateSlots.map {
                         it.copy(
+                            modelId = "",
                             contextWindow = null,
                             maxOutput = null,
                             refPrice = null,
@@ -431,13 +431,13 @@ fun ItemsWorkspaceScreen(
                 }
             },
             onAutoFill = {
-                templateSlots = applyCatalogAutoFill(templateSlots)
                 showAutoFillNotice = true
             },
             onReset = {
                 templateSlots = templateSlots.map {
                     if (it.slotId == editingSlot.slotId) {
                         it.copy(
+                            modelId = "",
                             contextWindow = null,
                             maxOutput = null,
                             refPrice = null,
@@ -669,7 +669,7 @@ private fun TemplatesTabContent(
                             .background(DawnPalette.textPrimary().copy(alpha = 0.85f)),
                     )
                     Text(
-                        text = stringResource(R.string.items_template_autofill_done),
+                        text = stringResource(R.string.items_template_catalog_empty),
                         style = DawnTextStyles.captionText,
                         color = DawnPalette.textSecondary(),
                     )
@@ -777,7 +777,7 @@ private fun TemplateGridCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = shortModelLabel(slot.modelId),
+                        text = shortModelLabel(slot.modelId, stringResource(R.string.items_template_model_unassigned)),
                         style = DawnTextStyles.microLabel,
                         color = DawnPalette.textMuted(),
                         maxLines = 1,
@@ -1297,12 +1297,8 @@ private fun templateVisual(slotId: String): TemplateVisual {
     )
 }
 
-private fun shortModelLabel(modelId: String): String = when (modelId) {
-    "gpt-4.1" -> "GPT-4.1"
-    "claude-sonnet-4" -> "Sonnet 4"
-    "gemini-2.5-pro" -> "Gemini 2.5"
-    else -> modelId
-}
+private fun shortModelLabel(modelId: String, unassignedLabel: String): String =
+    modelId.trim().ifEmpty { unassignedLabel }
 
 @Composable
 private fun categoryShortLabel(category: TemplateCategory): String = when (category) {

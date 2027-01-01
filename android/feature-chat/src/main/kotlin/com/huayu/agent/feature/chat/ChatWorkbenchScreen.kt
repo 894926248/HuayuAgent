@@ -31,7 +31,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AttachFile
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Hub
@@ -68,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.huayu.agent.bridge.contracts.CoreRpcClient
+import com.huayu.agent.design.DawnActionButton
 import com.huayu.agent.design.DawnAttachmentTile
 import com.huayu.agent.design.DawnBottomSheet
 import com.huayu.agent.design.DawnChecklistStatus
@@ -105,11 +105,12 @@ fun ChatWorkbenchScreen(
     val listState = rememberLazyListState()
 
     val emptyPromptErr = stringResource(R.string.chat_error_empty_prompt)
+    val noModelErr = stringResource(R.string.chat_error_no_model)
     val offlineReply = stringResource(R.string.chat_offline_response)
     val deterministicErrTemplate = stringResource(R.string.chat_error_deterministic_4xx)
     val stepSendingLabel = stringResource(R.string.chat_step_sending)
     val stepFailedLabel = stringResource(R.string.chat_step_failed)
-    val autoLabel = stringResource(R.string.chat_model_auto)
+    val unconfiguredModelLabel = stringResource(R.string.chat_model_unconfigured)
 
     val quickPrompts = listOf(
         DawnRoundedIcons.Plan to stringResource(R.string.chat_quick_prompt_plan),
@@ -122,11 +123,7 @@ fun ChatWorkbenchScreen(
     val samplePhoto = stringResource(R.string.chat_attach_sample_photo)
     val sampleFile = stringResource(R.string.chat_attach_sample_file)
 
-    val activeModelChipLabel = if (state.autoRoute) {
-        autoLabel
-    } else {
-        displayModelName(state.activeModel)
-    }
+    val activeModelChipLabel = state.activeModel?.takeIf { it.isNotBlank() } ?: unconfiguredModelLabel
 
     LaunchedEffect(state.messages.size) {
         if (state.messages.isNotEmpty()) {
@@ -140,17 +137,11 @@ fun ChatWorkbenchScreen(
             state = state.copy(errorMessage = emptyPromptErr)
             return
         }
-        val routedEntry = if (state.autoRoute) {
-            state.keyPool.firstOrNull { it.healthy } ?: state.keyPool.firstOrNull()
-        } else {
-            state.keyPool.firstOrNull { it.channel == state.activeChannel && it.healthy }
-                ?: state.keyPool.firstOrNull { it.channel == state.activeChannel }
-        }
-        val targetChannel = routedEntry?.channel ?: state.activeChannel
-        val targetModel = if (state.autoRoute && routedEntry != null) {
-            defaultModelForChannel(routedEntry.channel)
-        } else {
-            state.activeModel
+        val targetChannel = state.activeChannel?.trim().orEmpty()
+        val targetModel = state.activeModel?.trim().orEmpty()
+        if (targetChannel.isEmpty() || targetModel.isEmpty()) {
+            state = state.copy(errorMessage = noModelErr)
+            return
         }
 
         val userMsg = ChatMessageItem(
@@ -415,18 +406,14 @@ fun ChatWorkbenchScreen(
 
     if (state.showModelSheet) {
         ModelPickerSheet(
-            autoRoute = state.autoRoute,
             activeChannel = state.activeChannel,
             activeModel = state.activeModel,
             models = availableModelsForPool(state.keyPool),
-            onSelectAuto = {
-                state = state.copy(autoRoute = true, showModelSheet = false)
-            },
             onSelectModel = { option ->
                 state = state.copy(
-                    autoRoute = false,
                     activeChannel = option.channel,
                     activeModel = option.modelId,
+                    errorMessage = null,
                     showModelSheet = false,
                 )
             },
@@ -443,7 +430,15 @@ fun ChatWorkbenchScreen(
             policy = state.policy,
             onPolicyChange = { state = state.copy(policy = it) },
             onAddEntry = { entry ->
-                state = state.copy(keyPool = state.keyPool + entry)
+                val updatedPool = state.keyPool + entry
+                val entryModel = entry.modelId.trim()
+                val shouldSelect = state.activeModel.isNullOrBlank() && entryModel.isNotEmpty()
+                state = state.copy(
+                    keyPool = updatedPool,
+                    activeChannel = if (shouldSelect) entry.channel.trim() else state.activeChannel,
+                    activeModel = if (shouldSelect) entryModel else state.activeModel,
+                    errorMessage = if (shouldSelect) null else state.errorMessage,
+                )
                 scope.launch { gateway.upsertKeyRef(entry) }
             },
             onProbeEntry = { entry ->
@@ -457,7 +452,16 @@ fun ChatWorkbenchScreen(
                 }
             },
             onRemoveEntry = { id ->
-                state = state.copy(keyPool = state.keyPool.filterNot { it.id == id })
+                val updatedPool = state.keyPool.filterNot { it.id == id }
+                val remaining = availableModelsForPool(updatedPool)
+                val stillValid = remaining.any {
+                    it.channel == state.activeChannel && it.modelId == state.activeModel
+                }
+                state = state.copy(
+                    keyPool = updatedPool,
+                    activeChannel = if (stillValid) state.activeChannel else null,
+                    activeModel = if (stillValid) state.activeModel else null,
+                )
             },
             onDismiss = { state = state.copy(showKeyPoolSheet = false) },
         )
@@ -785,11 +789,9 @@ private fun ComposerExtensionSheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ModelPickerSheet(
-    autoRoute: Boolean,
-    activeChannel: String,
-    activeModel: String,
+    activeChannel: String?,
+    activeModel: String?,
     models: List<ModelOption>,
-    onSelectAuto: () -> Unit,
     onSelectModel: (ModelOption) -> Unit,
     onOpenKeyPool: () -> Unit,
     onDismiss: () -> Unit,
@@ -805,43 +807,24 @@ private fun ModelPickerSheet(
                 .padding(horizontal = DawnSpacing.screenH, vertical = DawnSpacing.md),
             verticalArrangement = Arrangement.spacedBy(DawnSpacing.md),
         ) {
-            DawnSectionGroup(
-                header = stringResource(R.string.chat_model_section_routing),
-            ) {
-                DawnListRow(
-                    title = stringResource(R.string.chat_model_auto),
-                    subtitle = stringResource(R.string.chat_model_auto_desc),
-                    leading = {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = if (autoRoute) DawnPalette.textPrimary() else DawnPalette.textSecondary(),
-                            modifier = Modifier.size(20.dp),
-                        )
-                    },
-                    trailing = if (autoRoute) {
-                        {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                tint = DawnPalette.textPrimary(),
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                    onClick = onSelectAuto,
-                )
-            }
-
-            if (models.isNotEmpty()) {
+            if (models.isEmpty()) {
+                DawnEmptyState(
+                    icon = Icons.Rounded.Key,
+                    title = stringResource(R.string.chat_model_unconfigured),
+                    subtitle = stringResource(R.string.chat_model_empty_hint),
+                ) {
+                    DawnActionButton(
+                        text = stringResource(R.string.chat_model_add_channel),
+                        icon = Icons.Rounded.Key,
+                        onClick = onOpenKeyPool,
+                    )
+                }
+            } else {
                 DawnSectionGroup(
                     header = stringResource(R.string.chat_model_section_available),
                 ) {
                     models.forEachIndexed { idx, option ->
-                        val isSelected = !autoRoute &&
-                            option.channel == activeChannel &&
+                        val isSelected = option.channel == activeChannel &&
                             option.modelId == activeModel
                         DawnListRow(
                             title = option.displayName,
@@ -858,7 +841,7 @@ private fun ModelPickerSheet(
                             } else {
                                 null
                             },
-                            showDivider = false,
+                            showDivider = idx < models.lastIndex,
                             onClick = { onSelectModel(option) },
                         )
                     }

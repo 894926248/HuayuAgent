@@ -75,10 +75,11 @@ fun KeyPoolSettingsSheet(
     onDismiss: () -> Unit,
 ) {
     var addExpanded by remember { mutableStateOf(false) }
-    var channel by remember { mutableStateOf("openai") }
+    var channel by remember { mutableStateOf("") }
     var alias by remember { mutableStateOf("") }
+    var modelId by remember { mutableStateOf("") }
     var refKey by remember { mutableStateOf("") }
-    var endpoint by remember { mutableStateOf("https://api.openai.com/v1") }
+    var endpoint by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var saveState by remember { mutableStateOf<DawnButtonState>(DawnButtonState.Idle) }
 
@@ -147,9 +148,14 @@ fun KeyPoolSettingsSheet(
                             },
                         )
                         val hostOrChannel = entry.endpointHost.ifBlank { entry.channel }
+                        val subtitleText = if (entry.modelId.isNotBlank()) {
+                            "$hostOrChannel · ${entry.modelId} · $statusText"
+                        } else {
+                            "$hostOrChannel · $statusText"
+                        }
                         DawnListRow(
                             title = "${entry.channel} · ${entry.alias}",
-                            subtitle = "$hostOrChannel · $statusText",
+                            subtitle = subtitleText,
                             leading = {
                                 Box(
                                     modifier = Modifier
@@ -250,6 +256,17 @@ fun KeyPoolSettingsSheet(
                         }
 
                         DawnTextField(
+                            value = modelId,
+                            onValueChange = {
+                                modelId = it
+                                saveState = DawnButtonState.Idle
+                            },
+                            label = stringResource(R.string.chat_key_pool_model_label),
+                            placeholder = stringResource(R.string.chat_key_pool_model_placeholder),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        DawnTextField(
                             value = refKey,
                             onValueChange = {
                                 refKey = it
@@ -281,11 +298,12 @@ fun KeyPoolSettingsSheet(
                             icon = Icons.Rounded.Key,
                             modifier = Modifier.fillMaxWidth(),
                             onClick = {
-                                val safeChannel = channel.trim().ifBlank { "openai" }
+                                val safeChannel = channel.trim()
                                 val safeAlias = alias.trim()
                                 val safeRef = refKey.trim()
+                                val safeModelId = modelId.trim()
                                 val ref = runCatching { CredentialRef(safeRef) }.getOrNull()
-                                if (safeAlias.isBlank() || ref == null) {
+                                if (safeChannel.isBlank() || safeAlias.isBlank() || ref == null) {
                                     errorMsg = invalidRefText
                                     saveState = DawnButtonState.Error()
                                     return@DawnActionButton
@@ -297,11 +315,15 @@ fun KeyPoolSettingsSheet(
                                         alias = safeAlias,
                                         credentialRef = ref,
                                         endpointUrl = endpoint.trim(),
+                                        modelId = safeModelId,
                                         healthy = true,
                                     ),
                                 )
+                                channel = ""
                                 alias = ""
+                                modelId = ""
                                 refKey = ""
+                                endpoint = ""
                                 errorMsg = null
                                 saveState = DawnButtonState.Success(savedText)
                             },

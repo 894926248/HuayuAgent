@@ -34,7 +34,10 @@
     <string name="items_template_cat_quality">Quality</string>
     <string name="items_template_autofill">Auto-fill</string>
     <string name="items_template_reset">Reset</string>
-    <string name="items_template_autofill_done">Missing fields filled from catalog while keeping your overrides.</string>
+    <string name="items_template_catalog_empty">No model catalog available yet. Configure a channel first.</string>
+    <string name="items_template_model_unassigned">Unassigned</string>
+    <string name="items_template_sheet_model_empty">No model catalog connected. Configure a channel first.</string>
+    <string name="items_template_sheet_model_placeholder">Enter real model ID</string>
     <string name="items_template_empty_title">No templates in this category</string>
     <string name="items_template_role_planner_name">Task Planner</string>
     <string name="items_template_role_planner_desc">Breaks goals into steps, scope, and checks</string>

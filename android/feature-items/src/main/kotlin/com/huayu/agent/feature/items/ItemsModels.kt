@@ -105,12 +105,6 @@ data class DecisionCardModel(
     @StringRes val titleResId: Int? = null,
 )
 
-val SUPPORTED_TEMPLATE_MODELS: List<String> = listOf(
-    "gpt-4.1",
-    "claude-sonnet-4",
-    "gemini-2.5-pro",
-)
-
 /**
  * Formats a workspace path down to its trailing two segments (e.g. `Projects/HuayuAgent`)
  * so list rows remain crisp and readable on narrow mobile screens.
@@ -136,30 +130,6 @@ fun isSafeWorkspacePath(raw: String): Boolean {
     val normalized = trimmed.replace('\\', '/')
     if (normalized.split('/').any { it == ".." }) return false
     return true
-}
-
-/**
- * Catalog auto-fill for collaboration template slots:
- * fills only missing managed fields, preserves explicit user overrides, bumps revision,
- * and marks unverified endpoints as pending verification.
- */
-fun applyCatalogAutoFill(slots: List<BotTemplateSlot>): List<BotTemplateSlot> {
-    val catalog = mapOf(
-        "gpt-4.1" to Triple("1M", "32K", "$2 / $8"),
-        "claude-sonnet-4" to Triple("200K", "16K", "$3 / $15"),
-        "gemini-2.5-pro" to Triple("1M", "64K", "$1.25 / $10"),
-    )
-    return slots.map { slot ->
-        if (slot.userOverridden) return@map slot
-        val spec = catalog[slot.modelId] ?: Triple("128K", "16K", "n/a")
-        slot.copy(
-            contextWindow = slot.contextWindow ?: spec.first,
-            maxOutput = slot.maxOutput ?: spec.second,
-            refPrice = slot.refPrice ?: spec.third,
-            revision = slot.revision + 1,
-            endpointUnverified = true,
-        )
-    }
 }
 
 class ItemsRpcGateway(

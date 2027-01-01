@@ -34,7 +34,10 @@
     <string name="items_template_cat_quality">质量</string>
     <string name="items_template_autofill">自动补全</string>
     <string name="items_template_reset">恢复默认</string>
-    <string name="items_template_autofill_done">已补齐缺失参数，并保留手动锁定项。</string>
+    <string name="items_template_catalog_empty">暂无可用模型目录，请先配置渠道</string>
+    <string name="items_template_model_unassigned">未指定模型</string>
+    <string name="items_template_sheet_model_empty">暂无可用模型目录，请先配置渠道与密钥。</string>
+    <string name="items_template_sheet_model_placeholder">输入真实模型 ID</string>
     <string name="items_template_empty_title">该分类下暂无模板</string>
     <string name="items_template_role_planner_name">任务规划</string>
     <string name="items_template_role_planner_desc">拆解目标、边界与验收步骤</string>
