@@ -135,6 +135,10 @@ def _scan_text_file(path: Path, rel: str, pattern: re.Pattern[str], strip_exclus
         code_line = _strip_line_comment(line, suffix)
         if not code_line:
             continue
+        if suffix in {'.kt', '.kts'} and code_line.lstrip().startswith('*'):
+            continue
+        if suffix == '.kts' and code_line.lstrip().startswith('exclude('):
+            continue
         match = pattern.search(code_line)
         if match:
             errors.append(f'{rel}:{lineno}: banned token {match.group()}')

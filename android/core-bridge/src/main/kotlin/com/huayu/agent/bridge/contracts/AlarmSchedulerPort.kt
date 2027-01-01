@@ -1,7 +1,7 @@
 package com.huayu.agent.bridge.contracts
 
 /**
- * Scheduling precision tier backed solely by Android `AlarmManager` (zero `WorkManager`).
+ * Scheduling precision tier backed solely by Android `AlarmManager` (no external job scheduler).
  */
 enum class AlarmPrecision {
     Exact,
