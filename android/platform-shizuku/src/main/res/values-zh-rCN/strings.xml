@@ -11,4 +11,14 @@
     <string name="hyzuku_error_protected_path">已永久阻止访问受保护的内部路径（主数据库、Keystore 或私密凭据）。</string>
     <string name="hyzuku_error_unavailable">当前无可用特权通道，请配对无线调试或启用设备管理员。</string>
     <string name="hyzuku_error_grant_revoked">当前作用域的 Hyzuku 授权已被撤销。</string>
+    <string name="hyzuku_error_spake2_unbound">SPAKE2 配对后端尚未绑定，已安全拒绝配对。</string>
+    <string name="hyzuku_error_protocol_failed">无线调试配对协议校验失败。</string>
+    <string name="hyzuku_pairing_channel_name">Hyzuku 无线配对</string>
+    <string name="hyzuku_pairing_notif_title">输入无线调试配对码</string>
+    <string name="hyzuku_pairing_notif_text">可直接在此通知回复系统设置中显示的 6 位配对码，无需切换应用。</string>
+    <string name="hyzuku_pairing_notif_reply_action">输入配对码</string>
+    <string name="hyzuku_pairing_notif_reply_hint">6 位数字配对码</string>
+    <string name="hyzuku_pairing_notif_cancel_action">取消</string>
+    <string name="hyzuku_pairing_a11y_label">Hyzuku 单次配对码捕获</string>
+    <string name="hyzuku_pairing_a11y_description">仅在单次配对已就绪期间读取系统设置中的 6 位无线调试配对码，捕获后立即自动关闭。</string>
 </resources>

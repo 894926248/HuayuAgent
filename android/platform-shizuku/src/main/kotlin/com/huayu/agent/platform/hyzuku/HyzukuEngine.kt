@@ -192,7 +192,8 @@ class HyzukuEngine(
 
             is WirelessPairingState.Failed -> {
                 val decision = when (state.reasonCode) {
-                    WirelessAdbPairingClient.REASON_TRANSPORT_UNBOUND ->
+                    WirelessAdbPairingClient.REASON_TRANSPORT_UNBOUND,
+                    WirelessAdbPairingClient.REASON_SPAKE2_UNBOUND ->
                         PrivilegeAuditDecision.UNAVAILABLE
                     WirelessAdbPairingClient.REASON_INVALID_PAIRING_CODE,
                     WirelessAdbPairingClient.REASON_TARGET_REJECTED ->

@@ -218,11 +218,42 @@ class WirelessAdbPairingClientTest {
     }
 
     @Test
+    fun defaultClient_failsClosedWhenSpake2Unbound_andClearsCode() = runTest {
+        val opened = AtomicBoolean(false)
+        val client = DefaultWirelessAdbPairingClient(
+            transportFactory = { _, _, _ ->
+                opened.set(true)
+                error("should not open socket")
+            },
+            pairingTransportFactory = { _, _, _ ->
+                opened.set(true)
+                error("should not open pairing socket")
+            },
+        )
+        val code = "135790".toCharArray()
+        val state = client.pair(WirelessPairingRequest(loopbackTarget, code, keyRef))
+        assertTrue(state is WirelessPairingState.Failed)
+        assertEquals(
+            WirelessAdbPairingClient.REASON_SPAKE2_UNBOUND,
+            (state as WirelessPairingState.Failed).reasonCode,
+        )
+        assertFalse(opened.get())
+        assertTrue(code.all { it == '\u0000' })
+    }
+
+    @Test
     fun defaultClient_fullPairVerifyExecuteAndIdempotentDispose() = runTest {
+        val pairingTransport = FakeAdbPairingTransport(
+            replies = ArrayDeque(
+                listOf(
+                    AdbPairingPacket.spake2Msg(byteArrayOf(7, 8, 9)),
+                    AdbPairingPacket.peerInfo(xorBytes(PeerInfo.deviceGuid("device-guid-1").encode(), 0x33)),
+                ),
+            ),
+        )
         val fakeTransport = FakeWirelessTransport(
             replies = ArrayDeque(
                 listOf(
-                    WirelessFrame.utf8(WirelessFrameType.PAIR_HANDSHAKE, "ok"),
                     WirelessFrame.utf8(WirelessFrameType.VERIFY_UID, "2000|hyzuku-wireless-adb/1"),
                     WirelessFrame.utf8(WirelessFrameType.SHELL_OUTPUT, "0\nhello-world"),
                 ),
@@ -230,6 +261,9 @@ class WirelessAdbPairingClientTest {
         )
         val client = DefaultWirelessAdbPairingClient(
             transportFactory = { _, _, _ -> fakeTransport },
+            pairingTransportFactory = { _, _, _ -> pairingTransport },
+            spake2SessionFactory = TestSpake2SessionFactory(),
+            localPeerInfoProvider = { PeerInfo.rsaPublicKey("LOCAL-PUBKEY".toByteArray()) },
             clockMs = { 5_000L },
         )
         val code = "135790".toCharArray()
@@ -237,6 +271,10 @@ class WirelessAdbPairingClientTest {
         assertTrue(state is WirelessPairingState.Paired)
         assertEquals(2000, (state as WirelessPairingState.Paired).shellUid)
         assertTrue(code.all { it == '\u0000' })
+        assertEquals(1, pairingTransport.closeCount.get())
+        assertEquals(AdbPairingPacketType.SPAKE2_MSG, pairingTransport.sentPackets[0].header.type)
+        assertEquals(AdbPairingPacketType.PEER_INFO, pairingTransport.sentPackets[1].header.type)
+        assertEquals(PeerInfo.FRAME_SIZE, pairingTransport.sentPackets[1].payloadSize)
 
         val exec = client.executeShell("echo", listOf("hello-world"), timeoutMs = 2_000L, maxOutputBytes = 5)
         assertEquals(0, exec.exitCode)
@@ -251,15 +289,52 @@ class WirelessAdbPairingClientTest {
     }
 
     @Test
-    fun defaultClient_redactsPairingCodeOnHandshakeError() = runTest {
-        val fakeTransport = FakeWirelessTransport(
+    fun defaultClient_failsClosedOnVerifyUidMismatch() = runTest {
+        val pairingTransport = FakeAdbPairingTransport(
             replies = ArrayDeque(
                 listOf(
-                    WirelessFrame.utf8(WirelessFrameType.ERROR, "rejected pairing_code=246810 token=xyz999"),
+                    AdbPairingPacket.spake2Msg(byteArrayOf(7, 8, 9)),
+                    AdbPairingPacket.peerInfo(xorBytes(PeerInfo.deviceGuid("device-guid-2").encode(), 0x33)),
                 ),
             ),
         )
-        val client = DefaultWirelessAdbPairingClient(transportFactory = { _, _, _ -> fakeTransport })
+        val fakeTransport = FakeWirelessTransport(
+            replies = ArrayDeque(
+                listOf(
+                    WirelessFrame.utf8(WirelessFrameType.VERIFY_UID, "1000|hyzuku-wireless-adb/1"),
+                ),
+            ),
+        )
+        val client = DefaultWirelessAdbPairingClient(
+            transportFactory = { _, _, _ -> fakeTransport },
+            pairingTransportFactory = { _, _, _ -> pairingTransport },
+            spake2SessionFactory = TestSpake2SessionFactory(),
+        )
+        val state = client.pair(WirelessPairingRequest(loopbackTarget, "135790".toCharArray(), keyRef))
+        assertTrue(state is WirelessPairingState.Failed)
+        assertEquals(
+            WirelessAdbPairingClient.REASON_VERIFY_FAILED,
+            (state as WirelessPairingState.Failed).reasonCode,
+        )
+        assertEquals(1, fakeTransport.closeCount.get())
+    }
+
+    @Test
+    fun defaultClient_redactsPairingCodeOnHandshakeError() = runTest {
+        val pairingTransport = FakeAdbPairingTransport(
+            replies = ArrayDeque(
+                listOf(
+                    AdbPairingPacket.spake2Msg(byteArrayOf(7, 8, 9)),
+                ),
+            ),
+        )
+        val client = DefaultWirelessAdbPairingClient(
+            transportFactory = { _, _, _ -> error("verify should not run") },
+            pairingTransportFactory = { _, _, _ -> pairingTransport },
+            spake2SessionFactory = TestSpake2SessionFactory(
+                rejectMessage = "rejected pairing_code=246810 token=xyz999",
+            ),
+        )
         val code = "246810".toCharArray()
         val state = client.pair(WirelessPairingRequest(loopbackTarget, code, keyRef))
         assertTrue(state is WirelessPairingState.Failed)
@@ -268,6 +343,73 @@ class WirelessAdbPairingClientTest {
         assertFalse(failed.detail.orEmpty().contains("xyz999"))
         assertFalse(failed.toString().contains("246810"))
         assertTrue(code.all { it == '\u0000' })
+    }
+
+    private class TestSpake2SessionFactory(
+        private val rejectMessage: String? = null,
+    ) : Spake2SessionFactory {
+        override fun create(pairingCode: CharArray, tlsKeyingMaterial: ByteArray): Spake2Session =
+            object : Spake2Session {
+                override var isCipherReady: Boolean = false
+
+                override fun generatePublicMessage(): ByteArray {
+                    if (rejectMessage != null) {
+                        throw AdbPairingProtocolException(
+                            reasonCode = AdbPairingErrorCodes.ERR_SPAKE2_HANDSHAKE_FAILED,
+                            detail = rejectMessage,
+                        )
+                    }
+                    return byteArrayOf(1, 2, 3)
+                }
+
+                override fun processPeerMessage(peerMessage: ByteArray): Boolean {
+                    isCipherReady = peerMessage.isNotEmpty()
+                    return isCipherReady
+                }
+
+                override fun encryptPeerInfo(plaintext: ByteArray): ByteArray = xorBytes(plaintext, 0x33)
+
+                override fun decryptPeerInfo(ciphertext: ByteArray): ByteArray = xorBytes(ciphertext, 0x33)
+
+                override fun close() {
+                    isCipherReady = false
+                }
+            }
+    }
+
+    private class FakeAdbPairingTransport(
+        private val replies: ArrayDeque<AdbPairingPacket>,
+    ) : AdbPairingTransport {
+        val sentPackets = mutableListOf<AdbPairingPacket>()
+        val closeCount = AtomicInteger(0)
+        private val closed = AtomicBoolean(false)
+
+        override val isConnected: Boolean
+            get() = !closed.get()
+
+        override fun exportKeyingMaterial(label: String, context: ByteArray?, length: Int): ByteArray =
+            ByteArray(length) { 0x42 }
+
+        override fun sendPacket(packet: AdbPairingPacket) {
+            if (closed.get()) throw IOException("closed")
+            sentPackets.add(packet)
+        }
+
+        override fun receivePacket(timeoutMs: Long): AdbPairingPacket {
+            if (closed.get()) throw IOException("closed")
+            return replies.removeFirstOrNull() ?: throw EOFException("no more replies")
+        }
+
+        override fun close() {
+            if (closed.compareAndSet(false, true)) {
+                closeCount.incrementAndGet()
+            }
+        }
+    }
+
+    private companion object {
+        fun xorBytes(input: ByteArray, mask: Int): ByteArray =
+            ByteArray(input.size) { i -> (input[i].toInt() xor mask).toByte() }
     }
 
     private class FakeWirelessTransport(
