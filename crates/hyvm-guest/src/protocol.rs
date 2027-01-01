@@ -1,3 +1,8 @@
+#[cfg(target_os = "android")]
+#[path = "command.rs"]
+mod command;
+#[path = "rootfs.rs"]
+mod rootfs;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -18,6 +23,12 @@ const OUTPUT: usize = 256 << 10;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
+    #[serde(rename = "rootfs_status")]
+    RootfsStatus {
+        id: String,
+    },
+    #[serde(rename = "rootfs_put_chunk")]
+    RootfsPutChunk(rootfs::Chunk),
     Ping {
         id: String,
     },
@@ -48,6 +59,12 @@ struct Response {
     truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     error_code: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ready: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rootfs_dir: Option<std::path::PathBuf>,
 }
 
 impl Response {
@@ -62,6 +79,9 @@ impl Response {
             cancelled: false,
             truncated: false,
             error_code: None,
+            ready: None,
+            sha256: None,
+            rootfs_dir: None,
         }
     }
     fn fail(&mut self, code: &'static str) {
@@ -104,7 +124,10 @@ fn write_response(mut writer: impl Write, mut response: Response) -> io::Result<
 }
 
 #[derive(Default)]
-pub struct Server(Mutex<HashMap<String, Arc<AtomicBool>>>);
+pub struct Server(
+    Mutex<HashMap<String, Arc<AtomicBool>>>,
+    std::sync::RwLock<rootfs::Store>,
+);
 impl Server {
     pub fn handle(
         &self,
@@ -113,6 +136,26 @@ impl Server {
         disconnected: impl Fn() -> bool,
     ) -> io::Result<()> {
         let response = match read_request(reader)? {
+            Request::RootfsStatus { id } => {
+                let store = self.1.read().expect("rootfs lock");
+                let mut reply = Response::ack(id);
+                match store.status() {
+                    Ok(sha) => {
+                        reply.ready = Some(sha.is_some());
+                        reply.sha256 = sha;
+                        reply.rootfs_dir = Some(store.root.clone());
+                    }
+                    Err(_) => reply.fail("ROOTFS_STATUS_FAILED"),
+                }
+                reply
+            }
+            Request::RootfsPutChunk(chunk) => {
+                let mut reply = Response::ack(chunk.id.clone());
+                if let Err(code) = self.1.write().expect("rootfs lock").put(chunk) {
+                    reply.fail(code);
+                }
+                reply
+            }
             Request::Ping { id } => Response::ack(id),
             Request::Cancel { id } => {
                 if let Some(flag) = self
@@ -144,23 +187,65 @@ impl Server {
                     }
                     active.insert(response.id.clone(), flag.clone());
                 }
-                let mut command = Command::new(cmd);
-                command.args(args).envs(env);
-                if let Some(dir) = cwd {
-                    command.current_dir(dir);
-                }
-                let result = execute(
-                    command,
-                    Duration::from_millis(timeout_ms.get()),
-                    || flag.load(Ordering::Acquire) || disconnected(),
-                    &mut response,
-                );
+                let store = self.1.read().expect("rootfs lock");
+                let launch = || {
+                    #[cfg(target_os = "android")]
+                    {
+                        if store.status()?.is_none() {
+                            return Err(io::ErrorKind::NotFound.into());
+                        }
+                        let mut primary =
+                            command::prepare(&store.root, &cmd, cwd.as_deref(), true)?;
+                        match spawn(primary.args(&args).envs(&env)) {
+                            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                                let mut loader =
+                                    command::prepare(&store.root, &cmd, cwd.as_deref(), false)?;
+                                spawn(loader.args(&args).envs(&env))
+                            }
+                            result => result,
+                        }
+                    }
+                    #[cfg(not(target_os = "android"))]
+                    {
+                        let mut command = Command::new(&cmd);
+                        command.args(&args).envs(&env);
+                        if let Some(dir) = &cwd {
+                            command.current_dir(dir);
+                        }
+                        spawn(&mut command)
+                    }
+                };
+                let result = launch().and_then(|child| {
+                    execute(
+                        child,
+                        Duration::from_millis(timeout_ms.get()),
+                        || flag.load(Ordering::Acquire) || disconnected(),
+                        &mut response,
+                    )
+                });
+                drop(store);
                 self.0
                     .lock()
                     .map_err(|_| io::Error::other("registry"))?
                     .remove(&response.id);
-                if result.is_err() {
-                    response.fail("EXEC_FAILED");
+                if let Err(e) = result {
+                    if e.kind() == io::ErrorKind::NotFound {
+                        response.fail("COMMAND_NOT_FOUND");
+                        response.exit_code = 127;
+                        let name = cmd.rsplit('/').next().unwrap();
+                        response.stderr = if !name.is_empty()
+                            && name
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b"-_.+".contains(&b))
+                        {
+                            format!("{name}: not found in HyVm rootfs")
+                        } else {
+                            "Command not found in HyVm rootfs".into()
+                        };
+                    } else {
+                        response.fail("EXEC_FAILED");
+                        response.stderr = e.kind().to_string();
+                    }
                 }
                 response
             }
@@ -179,20 +264,23 @@ fn drain(mut pipe: impl Read) -> io::Result<(String, bool)> {
     Ok((text, truncated))
 }
 
+fn spawn(command: &mut Command) -> io::Result<std::process::Child> {
+    #[cfg(target_os = "android")]
+    std::os::unix::process::CommandExt::process_group(command, 0);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+}
+
 fn execute(
-    mut command: Command,
+    mut child: std::process::Child,
     timeout: Duration,
     cancelled: impl Fn() -> bool,
     response: &mut Response,
 ) -> io::Result<()> {
-    #[cfg(target_os = "android")]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let start = Instant::now();
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
     let out = child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
     let err = child.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?;
     let stdout = thread::spawn(move || drain(out));

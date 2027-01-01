@@ -53,14 +53,14 @@ class AvfHyVmRunnerTest {
 
     @Test fun serviceLostBeforeSessionCreation() = runTest {
         ready()
-        val bridge = AndroidAvfVmSessionBridge({ null }) { _, _ -> error("unexpected session") }
+        val bridge = AndroidAvfVmSessionBridge({ null }) { _, _, _ -> error("unexpected session") }
         expect("HYVM_AVF_UNAVAILABLE", runner(bridge = bridge))
     }
 
     @Test fun rootfsDoesNotRequireKernelArtifacts() = runTest {
         ready()
         val expected = HyExecResult(HyExecBackendKind.HyVm, 7, "guest", "", false, false, 0)
-        val bridge = AndroidAvfVmSessionBridge({ Any() }) { _, req -> assertSame(request, req); expected }
+        val bridge = AndroidAvfVmSessionBridge({ Any() }) { _, root, req -> assertSame(folder.root, root); assertSame(request, req); expected }
         assertEquals(expected, bridge.execute(folder.root, request).copy(durationMs = 0))
     }
 
@@ -70,7 +70,7 @@ class AvfHyVmRunnerTest {
     @Test fun platformRejectionIsRedactedAndNeverRunsOnHost() = runTest {
         val root = guestRoot()
         val manager = Any()
-        val bridge = AndroidAvfVmSessionBridge({ manager }) { service, req ->
+        val bridge = AndroidAvfVmSessionBridge({ manager }) { service, _, req ->
             assertSame(manager, service)
             assertSame(request, req)
             throw NoSuchMethodException("private")
@@ -82,13 +82,13 @@ class AvfHyVmRunnerTest {
     }
 
     @Test fun creationWithoutGuestProtocolIsNotSuccess() = runTest {
-        val bridge = AndroidAvfVmSessionBridge({ Any() }) { _, _ -> throw java.io.EOFException() }
+        val bridge = AndroidAvfVmSessionBridge({ Any() }) { _, _, _ -> throw java.io.EOFException() }
         assertEquals("HYVM_BRIDGE_UNAVAILABLE", bridge.execute(guestRoot(), request).stderr)
     }
 
     @Test fun cancelIsSelectiveIdempotentAndDoesNotPoisonLaterSessions() = runTest {
         val root = guestRoot()
-        val bridge = AndroidAvfVmSessionBridge({ Any() }) { _, _ -> awaitCancellation() }
+        val bridge = AndroidAvfVmSessionBridge({ Any() }) { _, _, _ -> awaitCancellation() }
         bridge.cancelActive(null)
         fun start(id: String?) = async(start = CoroutineStart.UNDISPATCHED) {
             bridge.execute(root, request.copy(commandId = id))
@@ -156,8 +156,39 @@ class AvfHyVmRunnerTest {
         }
     }
 
+    @Test fun guestFailuresAreNotTransportFailures() {
+        for (error in listOf("COMMAND_NOT_FOUND", "EXEC_FAILED", "DUPLICATE_ID")) {
+            val code = if (error == "COMMAND_NOT_FOUND") 127 else 126
+            val result = AndroidAvfVmSessionBridge.guestResult(code, "partial", "detail", error, false, false, false, 128)
+            assertEquals(code, result.exitCode)
+            assertEquals("partial", result.stdout)
+            assertEquals("$error: detail", result.stderr)
+        }
+    }
+
+    @Test fun archiveChunksAreBoundedAndFinalizedExactlyOnce() = runTest {
+        val archive = folder.newFile()
+        val chunk = 256 shl 10
+        for (size in listOf(chunk, chunk + 1)) {
+            val bytes = ByteArray(size) { it.toByte() }
+            archive.writeBytes(bytes)
+            val received = java.io.ByteArrayOutputStream()
+            var finishes = 0
+            assertNull(AndroidAvfVmSessionBridge.streamArchive(archive, archive.length()) { offset, data, finish ->
+                assertEquals(received.size().toLong(), offset)
+                val decoded = java.util.Base64.getDecoder().decode(data)
+                assertTrue(decoded.size in 1..chunk)
+                received.write(decoded)
+                if (finish) { finishes++; assertEquals(size, received.size()) }
+                null
+            })
+            assertEquals(1, finishes)
+            assertArrayEquals(bytes, received.toByteArray())
+        }
+    }
+
     @Test fun failedStartIsDistinct() = runTest {
-        val bridge = AndroidAvfVmSessionBridge({ Any() }) { _, _ -> throw AndroidAvfVmSessionBridge.StartFailure() }
+        val bridge = AndroidAvfVmSessionBridge({ Any() }) { _, _, _ -> throw AndroidAvfVmSessionBridge.StartFailure() }
         assertEquals("HYVM_VM_START_FAILED", bridge.execute(folder.root, request).stderr)
     }
 
