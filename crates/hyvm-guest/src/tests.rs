@@ -139,7 +139,33 @@ fn selected_directory_loss_reports_path_and_kind() {
         serde_json::json!({"op":"rootfs_put_chunk","id":"u","sha256":"0".repeat(64),"totalSize":1,"offset":0,"dataBase64":"YQ==","finish":true}),
     );
     assert_eq!(reply["errorCode"], "ROOTFS_STORAGE_FAILED");
-    assert_eq!(reply["stderr"], format!("{}: NotFound", base.display()));
+    assert_eq!(
+        reply["stderr"],
+        format!("{}: create_upload: NotFound", base.display())
+    );
+}
+
+#[test]
+fn named_upload_is_removed_on_drop() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server(
+        Mutex::default(),
+        std::sync::RwLock::new(Ok(rootfs::Store::new(dir.path().to_owned()))),
+    );
+    let reply = rpc(
+        &server,
+        serde_json::json!({"op":"rootfs_put_chunk","id":"u","sha256":"0".repeat(64),"totalSize":2,"offset":0,"dataBase64":"YQ==","finish":false}),
+    );
+    assert_eq!(reply["ok"], true);
+    let path = std::fs::read_dir(dir.path())
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert_eq!(std::fs::read(&path).unwrap(), b"a");
+    drop(server);
+    assert!(!path.exists());
 }
 
 #[test]
@@ -161,6 +187,7 @@ fn upload_status_and_checksum() {
         "ROOTFS_CHECKSUM_MISMATCH"
     );
     assert_eq!(status()["sha256"], sha);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     assert_eq!(
         std::fs::read(dir.path().join("rootfs/bin/app")).unwrap(),
         b"ok"

@@ -40,7 +40,7 @@ pub(super) struct Chunk {
     finish: bool,
 }
 struct Transfer {
-    file: File,
+    file: tempfile::NamedTempFile,
     hash: Sha256,
     sha: String,
     total: u64,
@@ -53,7 +53,7 @@ pub(super) struct Store {
 }
 pub(super) enum PutError {
     Protocol(&'static str),
-    Storage(io::ErrorKind),
+    Storage(&'static str, io::ErrorKind),
 }
 
 fn probe(base: &Path) -> io::Result<()> {
@@ -158,7 +158,7 @@ impl Store {
     }
     pub fn put(&mut self, chunk: Chunk) -> Result<(), PutError> {
         let invalid = || PutError::Protocol("ROOTFS_INVALID_CHUNK");
-        let io_error = |e: io::Error| PutError::Storage(e.kind());
+        let io_error = |step: &'static str| move |e: io::Error| PutError::Storage(step, e.kind());
         let data = STANDARD.decode(chunk.data_base64).map_err(|_| invalid())?;
         let end = chunk
             .offset
@@ -167,7 +167,7 @@ impl Store {
         if data.is_empty()
             || data.len() > CHUNK
             || !valid_hash(&chunk.sha256)
-            || chunk.total_size > tree_budget().map_err(io_error)?
+            || chunk.total_size > tree_budget().map_err(io_error("tree_budget"))?
             || end > chunk.total_size
             || chunk.finish != (end == chunk.total_size)
         {
@@ -176,7 +176,8 @@ impl Store {
         let base = self.root.parent().unwrap();
         if chunk.offset == 0 {
             self.upload = Some(Transfer {
-                file: tempfile::tempfile_in(base).map_err(io_error)?,
+                // Match the successful probe: anonymous O_TMPFILE may be denied on this mount.
+                file: tempfile::NamedTempFile::new_in(base).map_err(io_error("create_upload"))?,
                 hash: Sha256::new(),
                 sha: chunk.sha256.clone(),
                 total: chunk.total_size,
@@ -190,31 +191,40 @@ impl Store {
         {
             return Err(invalid());
         }
-        upload.file.write_all(&data).map_err(io_error)?;
+        upload
+            .file
+            .write_all(&data)
+            .map_err(io_error("write_upload"))?;
         upload.hash.update(data);
         upload.offset = end;
         if !chunk.finish {
             return Ok(());
         }
         let mut done = self.upload.take().unwrap();
-        if done.file.metadata().map_err(io_error)?.len() != done.total
+        if done
+            .file
+            .as_file()
+            .metadata()
+            .map_err(io_error("stat_upload"))?
+            .len()
+            != done.total
             || format!("{:x}", done.hash.finalize()) != done.sha
         {
             return Err(PutError::Protocol("ROOTFS_CHECKSUM_MISMATCH"));
         }
-        done.file.rewind().map_err(io_error)?;
-        let stage = tempfile::tempdir_in(base).map_err(io_error)?;
-        unpack(done.file, stage.path()).map_err(|e| match e.kind() {
+        done.file.rewind().map_err(io_error("rewind_upload"))?;
+        let stage = tempfile::tempdir_in(base).map_err(io_error("create_stage"))?;
+        unpack(done.file.as_file(), stage.path()).map_err(|e| match e.kind() {
             io::ErrorKind::PermissionDenied
             | io::ErrorKind::ReadOnlyFilesystem
             | io::ErrorKind::StorageFull
-            | io::ErrorKind::QuotaExceeded => io_error(e),
+            | io::ErrorKind::QuotaExceeded => io_error("unpack")(e),
             _ => PutError::Protocol("ROOTFS_EXTRACTION_FAILED"),
         })?;
         File::create_new(stage.path().join(MARKER))
             .and_then(|mut f| f.write_all(done.sha.as_bytes()))
-            .map_err(io_error)?;
-        publish(stage.path(), &self.root).map_err(io_error)
+            .map_err(io_error("marker"))?;
+        publish(stage.path(), &self.root).map_err(io_error("publish"))
     }
 }
 fn valid_hash(s: &str) -> bool {
@@ -283,7 +293,7 @@ fn links_remain_inside_root() {
     }
 }
 
-fn unpack(file: File, stage: &Path) -> io::Result<()> {
+fn unpack(file: &File, stage: &Path) -> io::Result<()> {
     let invalid = io::ErrorKind::InvalidData;
     let mut tar = tar::Archive::new(GzDecoder::new(file).take(tree_budget()?));
     let mut links = Vec::new();
