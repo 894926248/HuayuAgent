@@ -17,7 +17,10 @@ import java.io.InputStreamReader
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 class HyRuntimeInstallerTest {
@@ -419,6 +422,198 @@ class HyRuntimeInstallerTest {
         val dir = tempDir.newFolder("hyruntime-bad-json")
         File(dir, HyRuntimeInstaller.METADATA_FILE_NAME).writeText("{corrupt json")
         assertNull(HyRuntimeInstaller(installDir = dir).loadInstalledMetadata())
+    }
+
+    @Test
+    fun concurrentInstallsAreSerializedAndLeaveNoStagingFiles() {
+        val payloadA = ByteArray(512) { idx -> (idx % 199).toByte() }
+        val payloadB = ByteArray(512) { idx -> ((idx * 7) % 199).toByte() }
+        val manifestA = manifestFor(payloadA, version = "1.0.0", relativePath = "v1/runtime.bin")
+        val manifestB = manifestFor(payloadB, version = "1.0.0", relativePath = "v1/runtime.bin")
+        val installDir = tempDir.newFolder("hyruntime-concurrent")
+
+        val activeDownloads = AtomicInteger(0)
+        val maxActiveDownloads = AtomicInteger(0)
+        val firstEntered = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val resultA = AtomicReference<HyRuntimeInstallResult?>()
+        val resultB = AtomicReference<HyRuntimeInstallResult?>()
+
+        val transportA = object : HyRuntimeHttpTransport {
+            override fun openGet(
+                url: String,
+                rangeStartBytes: Long,
+                connectTimeoutMs: Int,
+                readTimeoutMs: Int,
+            ): HyRuntimeHttpResponse {
+                val active = activeDownloads.incrementAndGet()
+                maxActiveDownloads.accumulateAndGet(active, ::maxOf)
+                firstEntered.countDown()
+                try {
+                    releaseFirst.await(5, TimeUnit.SECONDS)
+                    return HyRuntimeHttpResponse(
+                        statusCode = 200,
+                        contentLength = payloadA.size.toLong(),
+                        body = ByteArrayInputStream(payloadA),
+                    )
+                } finally {
+                    activeDownloads.decrementAndGet()
+                }
+            }
+        }
+        val transportB = object : HyRuntimeHttpTransport {
+            override fun openGet(
+                url: String,
+                rangeStartBytes: Long,
+                connectTimeoutMs: Int,
+                readTimeoutMs: Int,
+            ): HyRuntimeHttpResponse {
+                val active = activeDownloads.incrementAndGet()
+                maxActiveDownloads.accumulateAndGet(active, ::maxOf)
+                try {
+                    return HyRuntimeHttpResponse(
+                        statusCode = 200,
+                        contentLength = payloadB.size.toLong(),
+                        body = ByteArrayInputStream(payloadB),
+                    )
+                } finally {
+                    activeDownloads.decrementAndGet()
+                }
+            }
+        }
+
+        val installerA = HyRuntimeInstaller(installDir = installDir, transport = transportA, clockMs = { 100L })
+        val installerB = HyRuntimeInstaller(installDir = installDir, transport = transportB, clockMs = { 200L })
+        val mirrors = listOf(HyRuntimeMirror("m", HyRuntimeMirrorKind.Official, "https://example.com"))
+
+        val t1 = thread {
+            resultA.set(installerA.install(manifest = manifestA, mirrors = mirrors))
+        }
+        assertTrue(firstEntered.await(5, TimeUnit.SECONDS))
+        val t2 = thread {
+            resultB.set(installerB.install(manifest = manifestB, mirrors = mirrors))
+        }
+        // Give thread 2 time to contend on the per-target lock before releasing thread 1.
+        Thread.sleep(150L)
+        releaseFirst.countDown()
+        t1.join(5000L)
+        t2.join(5000L)
+
+        assertTrue(resultA.get() is HyRuntimeInstallResult.Success)
+        assertTrue(resultB.get() is HyRuntimeInstallResult.Success)
+        assertEquals(1, maxActiveDownloads.get())
+
+        val target = installerA.resolveTargetFile(manifestA)
+        val finalBytes = target.readBytes()
+        val metadata = installerA.loadInstalledMetadata()
+        assertNotNull(metadata)
+        // Final bytes and metadata must match the same winning install (no cross-commit).
+        assertEquals(sha256Hex(finalBytes), metadata!!.sha256Hex)
+        assertTrue(
+            finalBytes.contentEquals(payloadA) || finalBytes.contentEquals(payloadB),
+        )
+
+        val leftovers = installDir.walkTopDown()
+            .filter { it.isFile && (it.name.endsWith(".tmp") || it.name.endsWith(".part")) }
+            .toList()
+        assertTrue("Unexpected leftover staging/part files: $leftovers", leftovers.isEmpty())
+    }
+
+    @Test
+    fun externalMutationOfPartFileMidDownloadDoesNotCorruptCommittedImage() {
+        val payload = ByteArray(400) { idx -> (idx xor 0x33).toByte() }
+        val manifest = manifestFor(payload, relativePath = "v1/toctou.bin")
+        val installDir = tempDir.newFolder("hyruntime-toctou")
+        val target = HyRuntimeInstaller(installDir = installDir).resolveTargetFile(manifest)
+        target.parentFile!!.mkdirs()
+        val partFile = File(target.parentFile, "${target.name}.part")
+        partFile.writeBytes(payload.copyOfRange(0, 128))
+
+        val transport = object : HyRuntimeHttpTransport {
+            override fun openGet(
+                url: String,
+                rangeStartBytes: Long,
+                connectTimeoutMs: Int,
+                readTimeoutMs: Int,
+            ): HyRuntimeHttpResponse {
+                assertEquals(128L, rangeStartBytes)
+                // Simulate concurrent external tampering of the shared .part file during download.
+                partFile.writeBytes(ByteArray(payload.size) { 0x42 })
+                val slice = payload.copyOfRange(128, payload.size)
+                return HyRuntimeHttpResponse(
+                    statusCode = 206,
+                    contentRange = "bytes 128-${payload.size - 1}/${payload.size}",
+                    contentLength = slice.size.toLong(),
+                    body = ByteArrayInputStream(slice),
+                )
+            }
+        }
+
+        val installer = HyRuntimeInstaller(installDir = installDir, transport = transport)
+        val result = installer.install(
+            manifest = manifest,
+            mirrors = listOf(HyRuntimeMirror("m", HyRuntimeMirrorKind.Official, "https://example.com")),
+        )
+        assertTrue(result is HyRuntimeInstallResult.Success)
+        assertTrue((result as HyRuntimeInstallResult.Success).resumed)
+        assertArrayEquals(payload, target.readBytes())
+        assertFalse(partFile.exists())
+        val leftoverTmp = installDir.walkTopDown().filter { it.isFile && it.name.endsWith(".tmp") }.toList()
+        assertTrue("Unexpected leftover tmp files: $leftoverTmp", leftoverTmp.isEmpty())
+    }
+
+    @Test
+    fun stagingFileIsCleanedUpOnHashMismatchAndMidStreamCancel() {
+        val payload = ByteArray(256) { idx -> idx.toByte() }
+        val mismatchManifest = manifestFor(payload, sha256Override = "0".repeat(64))
+        val mismatchDir = tempDir.newFolder("hyruntime-cleanup-mismatch")
+        val mismatchInstaller = HyRuntimeInstaller(
+            installDir = mismatchDir,
+            transport = object : HyRuntimeHttpTransport {
+                override fun openGet(
+                    url: String,
+                    rangeStartBytes: Long,
+                    connectTimeoutMs: Int,
+                    readTimeoutMs: Int,
+                ): HyRuntimeHttpResponse = HyRuntimeHttpResponse(
+                    statusCode = 200,
+                    contentLength = payload.size.toLong(),
+                    body = ByteArrayInputStream(payload),
+                )
+            },
+        )
+        val mismatchResult = mismatchInstaller.install(
+            manifest = mismatchManifest,
+            mirrors = listOf(HyRuntimeMirror("m", HyRuntimeMirrorKind.Official, "https://example.com")),
+        )
+        assertTrue(mismatchResult is HyRuntimeInstallResult.HashMismatch)
+        assertTrue(mismatchDir.walkTopDown().none { it.isFile && it.name.endsWith(".tmp") })
+
+        val cancelDir = tempDir.newFolder("hyruntime-cleanup-cancel")
+        val cancelToken = HyRuntimeCancelToken()
+        val cancelInstaller = HyRuntimeInstaller(
+            installDir = cancelDir,
+            transport = object : HyRuntimeHttpTransport {
+                override fun openGet(
+                    url: String,
+                    rangeStartBytes: Long,
+                    connectTimeoutMs: Int,
+                    readTimeoutMs: Int,
+                ): HyRuntimeHttpResponse = HyRuntimeHttpResponse(
+                    statusCode = 200,
+                    contentLength = payload.size.toLong(),
+                    body = ByteArrayInputStream(payload),
+                )
+            },
+        )
+        val cancelResult = cancelInstaller.install(
+            manifest = manifestFor(payload),
+            mirrors = listOf(HyRuntimeMirror("m", HyRuntimeMirrorKind.Official, "https://example.com")),
+            cancelToken = cancelToken,
+            progressListener = { cancelToken.cancel() },
+        )
+        assertTrue(cancelResult is HyRuntimeInstallResult.Cancelled)
+        assertTrue(cancelDir.walkTopDown().none { it.isFile && it.name.endsWith(".tmp") })
     }
 
     private fun assertThrowsIllegalArg(block: () -> Unit) {

@@ -47,6 +47,9 @@ class HyVmBackend(
             is HyVmCapability.InsufficientStorage ->
                 HyBackendStatus.Unavailable(HyVmCapabilityProbe.REASON_INSUFFICIENT_STORAGE)
 
+            is HyVmCapability.ProbeUnknown ->
+                HyBackendStatus.Unavailable(capability.reasonCode)
+
             is HyVmCapability.SupportedPkvm,
             is HyVmCapability.SupportedGunyah,
             is HyVmCapability.SupportedAvfUnknown,
@@ -104,6 +107,18 @@ class HyVmBackend(
                     exitCode = 126,
                     stdout = "",
                     stderr = HyVmCapabilityProbe.REASON_INSUFFICIENT_STORAGE,
+                    truncated = false,
+                    timedOut = false,
+                    durationMs = elapsed(startMs),
+                )
+            }
+
+            is HyVmCapability.ProbeUnknown -> {
+                return HyExecResult(
+                    backendUsed = kind,
+                    exitCode = 126,
+                    stdout = "",
+                    stderr = capability.reasonCode,
                     truncated = false,
                     timedOut = false,
                     durationMs = elapsed(startMs),
