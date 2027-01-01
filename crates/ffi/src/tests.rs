@@ -32,6 +32,25 @@ fn lifecycle_and_plane_isolation() {
         serde_json::from_str::<Value>(&engine.call_rpc(plane, req.clone()).unwrap()).unwrap()
     };
     assert_eq!(reply(Plane::Pair)["ok"], true);
+    let capabilities = reply(Plane::Pair)["result"]["methods"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert!(
+        capabilities
+            .iter()
+            .any(|method| method["name"] == "system.state")
+    );
+    assert!(
+        !capabilities
+            .iter()
+            .any(|method| method["name"] == "chat.send")
+    );
+    assert!(
+        !capabilities
+            .iter()
+            .any(|method| method["name"] == "updater.set_mirror")
+    );
     assert_eq!(reply(Plane::Data)["problem"]["status"], 403);
     assert!(
         !engine

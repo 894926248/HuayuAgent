@@ -170,6 +170,11 @@ pub trait Host: Send + Sync {
         attempt: &Attempt,
         mutation: &Mutation,
     ) -> std::result::Result<Value, AttemptError>;
+    /// Whether the host has a registered adapter for a method. Local methods are
+    /// always ready; host-backed methods must opt in when their port is wired.
+    fn method_ready(&self, _name: &str) -> bool {
+        true
+    }
     /// Resolve only configured signed sources, not arbitrary caller-provided URLs.
     fn mirror_url(&self, _id: &ScopeId) -> Result<String> {
         Err(BridgeUnavailable)
@@ -361,9 +366,10 @@ impl CoreRpc {
         use Call::*;
         let call = match call {
             Capabilities {} => {
-                return Ok(
-                    json!({"protocol":PROTOCOL_ID,"methods":Self::methods().collect::<Vec<_>>()}),
-                );
+                let methods = Self::methods()
+                    .filter(|method| self.host.method_ready(method.name))
+                    .collect::<Vec<_>>();
+                return Ok(json!({"protocol":PROTOCOL_ID,"methods":methods}));
             }
             CliList {} => return Ok(json!(INSTALLERS)),
             InstallPlan { id } => {
