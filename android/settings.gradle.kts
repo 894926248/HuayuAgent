@@ -21,4 +21,7 @@ rootProject.name = "HuayuAgentAndroid"
 include(
     ":design-dawn",
     ":core-bridge",
+    ":platform-keepalive",
+    ":platform-shizuku",
+    ":platform-termux",
 )

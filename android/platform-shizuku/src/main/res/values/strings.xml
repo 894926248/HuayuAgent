@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hyzuku_admin_label">Hyzuku Device Owner</string>
+    <string name="hyzuku_admin_description">Built-in official DevicePolicyManager control plane for HuayuAgent.</string>
+</resources>
