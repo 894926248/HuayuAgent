@@ -229,8 +229,10 @@ pub struct EventEnvelope {
      - **同键 + 同摘要 + `InFlight`**：禁止再分配新 `RunId` 或再写 JSONL，直接挂起等待原租约提交完成后返回同一结果；
      - **同键 + 同摘要 + `Committed`**：直接幂等回放已存 `result_ref`，零 JSONL 写入。
    - `InFlight` 预占全程持有，直至 Step 2 原子升格为 `Committed`，或由崩溃/进程内恢复完成对账（见第 3 条）。
-1. **Step 1 — JSONL WAL 批次先行落盘**：
-   - 持有预占租约的变更把全部事件（例如 `RunCreated` + `UserMessage` + `TurnPrepared`）归属同一个单调 `batch_seq`；中间帧标记 `commit_marker = Intermediate`，末帧（`BatchEnd`）标记 `commit_marker = BatchCommit`，并携带 `idempotency_key` 与 `request_digest`。
+1. **Step 1 — JSONL WAL 批次先行落盘（带 `lease_epoch` 栅栏校验）**：
+   - 每个作用域维护单调递增的 **`writer_epoch`**（与 `event_cursors` 同生命周期持久化/恢复递增）；所有 Step 1 追加必须经由该作用域的**唯一串行写入点**执行。
+   - 写入点追加前原子校验：**作用域未处于 `Frozen` / `Recovering`**，且 **`lease.lease_epoch == scope.writer_epoch`** 且 `idempotency` 表仍持有该 `lease_epoch` 的 `InFlight` 预占；任一不满足立即拒绝（`STALE_LEASE_EPOCH` / `503 SCOPE_RECOVERING`），**零字节写入 JSONL**。
+   - 校验通过的变更把全部事件（例如 `RunCreated` + `UserMessage` + `TurnPrepared`）归属同一个单调 `batch_seq`；中间帧标记 `commit_marker = Intermediate`，末帧（`BatchEnd`）标记 `commit_marker = BatchCommit`，并携带 `idempotency_key`、`request_digest` 与 `lease_epoch`。
    - 作用域 Writer 追加整批帧后执行一次 `sync_data()`，确认整批 `crc32` 字节完整落盘。
 2. **Step 2 — `redb` 单事务原子提交与严格前驱不变量**：
    - 单写者 Actor 在**同一个 `redb::WriteTransaction`** 内执行以下原子校验与更新：
@@ -241,16 +243,18 @@ pub struct EventEnvelope {
    - **进程存活期间的提交失败冻结**：若 Step 1 已刷盘批次 `N` 而 Step 2 `tx.commit()` 失败且进程未退出，立即将该 `scope_id` 标记为 **`ScopeHealth::Frozen`（Recovering）**，对后续一切新写入（含并发 `N+1`）立即返回可重试 **`503 SCOPE_RECOVERING`**，直至进程内或重启后的顺序追平成功投影批次 `N` 并清除缺口。
    - 仅当 `tx.commit()` 成功后，`core-rpc` 才向调用方返回成功确认、唤醒 Step 0 的同键等待者，并向 `EventStreamListener` 推送该批事件。
 3. **启动与进程内追平门禁（Startup / In-Process Replay Gate）**：
-   - 进程启动 `OpenExisting` 后、**开放任何业务 RPC 前**（以及 `Frozen` 作用域执行自愈时），必须完成目标作用域的顺序 WAL 追平扫描：
+   - 进程启动 `OpenExisting` 后、**开放任何业务 RPC 前**（以及 `Frozen` 作用域执行自愈时），必须先**排空或撤销目标作用域的全部旧写者**：在进程内追平路径中，先递增 `scope.writer_epoch`（`E -> E+1`）并等待作用域串行写入点排空所有持有旧 epoch 的在途句柄（旧租约即时失效，绝不允许在追平后重新写入 JSONL）。
+   - 排空完成后，执行顺序 WAL 追平扫描：
      - 校验各段尾部 `crc32`，发现半写行或无 `BatchCommit` 结束标记的残批时，将坏尾字节备份至 `.corrupt-tail` 后截断丢弃（视为事务未提交）。
      - 对比 JSONL 中 `batch_seq > redb.event_cursors.commit_batch_seq` 且末帧含 `commit_marker == BatchCommit` 的完整批次，严格按 `batch_seq == current_watermark.commit_batch_seq + 1` 逐批升序幂等重放，每批仍在单一 `WriteTransaction` 内原子补齐投影、水位与 `idempotency` 记录。
-     - **`InFlight` 预占对账规则**：若 JSONL 中存在对应 `(plane, idempotency_key)` 的已提交批次，**采用首个有效 `BatchCommit` 批次**升格为 `Committed`，拒绝并记录告警一切后续重复或摘要冲突的提交帧；若 JSONL 无对应有效 `BatchCommit`（崩溃发生在 Step 1 刷盘完成前），清理/释放孤立 `InFlight` 租约以允许干净重试。
+     - **`InFlight` 预占对账规则（仅在旧写者已排空/递增 `writer_epoch` 后执行）**：若 JSONL 中存在对应 `(plane, idempotency_key)` 的已提交批次，**采用首个有效 `BatchCommit` 批次**升格为 `Committed`，拒绝并记录告警一切后续重复或摘要冲突的提交帧；若 JSONL 无对应有效 `BatchCommit`（崩溃或冻结发生在 Step 1 刷盘完成前），安全释放孤立 `InFlight` 租约以允许干净重试（已递增的 `writer_epoch` 保证任何暂停后恢复的旧请求必在串行写入点被栅栏拦截）。
    - 追平完成前，`core-rpc` 拒绝一切业务读写请求（仅放行诊断态 `system.state`，状态标记 `Recovering`）；若遇到 Schema 不兼容或不可恢复损坏，显式返回 `STORAGE_SCHEMA_MISMATCH` / `STORAGE_CORRUPTED`，严禁静默删库。
 4. **重试确定性与 DST 故障注入契约**：
    - 重试必然命中 `idempotency` 表：`request_digest` 相同则回放原 `RunId`/结果；摘要不同确定性返回 `409 IDEMPOTENCY_CONFLICT`。
-   - `huayu-agent-storage` 必须内置以下两项确定性故障注入测试（DST）：
+   - `huayu-agent-storage` 必须内置以下三项确定性故障注入测试（DST）：
      1. **Gap/Freeze DST**：批次 `N` 完成 WAL `sync_data()` 后注入 `redb` `tx.commit()` 失败 -> 验证作用域进入 `Frozen` -> 并发请求 `N+1` 被拒（`503 SCOPE_RECOVERING`，水位仍停留在 `N-1`）-> 触发追平后按序重放 `N` 再 `N+1`，零缺口零双投影；
-     2. **Concurrent Idempotency + Post-WAL Crash DST**：两路并发提交相同 `(plane, idempotency_key, request_digest)` -> 验证仅一路赢得 `InFlight` 预占并向 JSONL 写入单一 `RunId`，另一路等待并返回同一 `RunId`（异参变体返回 `409` 且零 WAL 写入）；另注入「`InFlight` 已落 `redb` + 批次 `N` 已 `BatchCommit` 落 JSONL 后崩溃」-> 验证恢复采纳首个有效 `BatchCommit` 升格 `Committed` 并拒绝重复冲突提交。
+     2. **Concurrent Idempotency + Post-WAL Crash DST**：两路并发提交相同 `(plane, idempotency_key, request_digest)` -> 验证仅一路赢得 `InFlight` 预占并向 JSONL 写入单一 `RunId`，另一路等待并返回同一 `RunId`（异参变体返回 `409` 且零 WAL 写入）；另注入「`InFlight` 已落 `redb` + 批次 `N` 已 `BatchCommit` 落 JSONL 后崩溃」-> 验证恢复采纳首个有效 `BatchCommit` 升格 `Committed` 并拒绝重复冲突提交；
+     3. **Stale Lease Fencing Interleaving DST**：请求 B 在 Step 0 预占 `InFlight`（`lease_epoch = E`）后尚未进入 Step 1 时暂停 -> 同作用域批次 `N` 提交失败触发 `Frozen` -> 追平排空旧写者并将 `writer_epoch` 递增至 `E+1`，释放孤立租约 B -> 解冻后同键重试赢得 `E+1` 并成功提交新 `RunId` -> 恢复暂停的旧请求 B -> 验证 B 在串行写入点因 `lease_epoch` 过期被栅栏拦截（`STALE_LEASE_EPOCH`），JSONL 与 `redb` 绝无第二个 `RunId`。
 
 ---
 
