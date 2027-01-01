@@ -1,0 +1,27 @@
+[package]
+name = "huayu-agent-rpc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+huayu-agent-types = { path = "../types" }
+huayu-agent-events = { path = "../events" }
+huayu-agent-ports = { path = "../ports" }
+huayu-agent-storage = { path = "../storage" }
+huayu-agent-providers = { path = "../providers" }
+huayu-agent-chat = { path = "../chat" }
+huayu-agent-orchestration = { path = "../orchestration" }
+huayu-agent-workers = { path = "../workers" }
+huayu-agent-automations = { path = "../automations" }
+huayu-agent-artifacts = { path = "../artifacts" }
+huayu-agent-skills = { path = "../skills" }
+huayu-agent-mcp = { path = "../mcp" }
+serde.workspace = true
+serde_json.workspace = true
+redb.workspace = true
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls", "blocking"] }
+
+[lints]
+workspace = true
