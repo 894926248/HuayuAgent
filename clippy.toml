@@ -1,0 +1,11 @@
+# HuayuAgent repository-wide Clippy policy.
+# Enforces safe exit semantics, thread-safe environment handling, and bounded complexity.
+
+cognitive-complexity-threshold = 30
+too-many-arguments-threshold = 10
+
+disallowed-methods = [
+    { path = "std::process::exit", reason = "return std::process::ExitCode or Result so destructors and cleanup always run" },
+    { path = "std::env::set_var", reason = "mutating process env is unsound across threads (UB in Rust 2024); pass explicit config or Command::env instead" },
+    { path = "std::env::remove_var", reason = "mutating process env is unsound across threads (UB in Rust 2024); pass explicit config or Command::env_remove instead" },
+]

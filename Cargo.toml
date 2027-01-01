@@ -1,0 +1,56 @@
+# HuayuAgent Rust Workspace Root
+#
+# Planned 14 core crates (four-layer unidirectional DAG, added as Wave 1-B..Wave 3-B land):
+#   Layer 0 (#![forbid(unsafe_code)], zero DB/HTTP/OS/async-runtime deps):
+#     - crates/types         (huayu-agent-types)
+#     - crates/events        (huayu-agent-events)
+#     - crates/ports         (huayu-agent-ports)
+#   Layer 1 (pure domain core & state machines, in-memory Port tests):
+#     - crates/chat          (huayu-agent-chat)
+#     - crates/orchestration (huayu-agent-orchestration)
+#     - crates/workers       (huayu-agent-workers)
+#     - crates/automations   (huayu-agent-automations)
+#     - crates/artifacts     (huayu-agent-artifacts)
+#     - crates/skills        (huayu-agent-skills)
+#   Layer 2 (infrastructure adapters & unique core-rpc facade):
+#     - crates/storage       (huayu-agent-storage, redb + JSONL)
+#     - crates/providers     (huayu-agent-providers, rustls TLS 1.3 SSE)
+#     - crates/mcp           (huayu-agent-mcp, MCP Client JSON-RPC 2.0)
+#     - crates/rpc           (huayu-agent-rpc, core-rpc facade)
+#   Layer 3 (UniFFI boundary):
+#     - crates/ffi           (huayu-agent-ffi, cdylib + host-only uniffi-bindgen)
+#
+# Authoritative DAG enforcement lives in scripts/ci/check_dag_boundaries.py.
+# Do NOT list uncreated member directories here, or `cargo metadata` will fail.
+
+[workspace]
+resolver = "3"
+members = []
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+# Zero SQLite (no rusqlite/libsqlite3-sys/sqlx-sqlite) and zero GPL/AGPL dependencies.
+# Core crates opt in via `{ workspace = true }`.
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+redb = "=5.0.1"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "deny"
+todo = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+undocumented_unsafe_blocks = "deny"

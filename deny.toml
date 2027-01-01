@@ -1,0 +1,46 @@
+# HuayuAgent cargo-deny policy.
+# Strictly forbids GPL/AGPL/SSPL/LGPL copyleft licenses and all SQLite crates.
+
+[graph]
+all-features = false
+targets = [
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "aarch64-linux-android",
+]
+
+[advisories]
+db-path = "~/.cargo/advisory-dbs"
+yanked = "deny"
+ignore = []
+
+[licenses]
+confidence-threshold = 0.9
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+deny = [
+    { name = "rusqlite" },
+    { name = "libsqlite3-sys" },
+    { name = "sqlite" },
+    { name = "sqlite3-sys" },
+    { name = "sqlite3-src" },
+    { name = "sqlx-sqlite" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
