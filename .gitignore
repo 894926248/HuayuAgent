@@ -17,7 +17,7 @@ key.properties
 
 # Local / Temp / Test Artifacts
 tmp/
-artifacts/
+/artifacts/
 reports/
 .env
 .env.*
