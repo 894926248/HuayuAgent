@@ -1,0 +1,20 @@
+[package]
+name = "huayu-agent-orchestration"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+huayu-agent-types = { path = "../types" }
+huayu-agent-events = { path = "../events" }
+huayu-agent-ports = { path = "../ports" }
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true
