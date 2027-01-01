@@ -27,14 +27,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
@@ -493,16 +491,17 @@ private fun HuayuAgentShell(
                 )
             }
 
-            val bottomReservedInsets = if (currentRoute.isPrimaryTab) {
-                WindowInsets.ime.union(
-                    WindowInsets(bottom = BOTTOM_NAV_CONTENT_HEIGHT).add(WindowInsets.navigationBars),
-                )
-            } else {
-                WindowInsets.ime.union(WindowInsets.navigationBars)
+            val navBarsInsets = WindowInsets.navigationBars
+            val bottomReservedInsets = remember(currentRoute.isPrimaryTab, navBarsInsets) {
+                if (currentRoute.isPrimaryTab) {
+                    WindowInsets(bottom = BOTTOM_NAV_CONTENT_HEIGHT).add(navBarsInsets)
+                } else {
+                    navBarsInsets
+                }
             }
 
-            // Bottom bar stays mounted underneath; content tracks insets in layout phase
-            // and consumes ime/navigationBars so IME dismissal reveals the bar with zero pop-in.
+            // Bottom bar stays mounted underneath; content reserves only constant safe area
+            // and leaves WindowInsets.ime untouched so children can track IME on GPU layers.
             Box(
                 modifier = Modifier
                     .weight(1f)

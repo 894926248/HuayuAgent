@@ -15,9 +15,12 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -55,15 +58,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -71,6 +80,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.huayu.agent.bridge.contracts.CoreRpcClient
@@ -95,6 +105,7 @@ import com.huayu.agent.design.DawnTextStyles
 import com.huayu.agent.design.DawnToolChecklistCard
 import com.huayu.agent.design.DawnToolChecklistItem
 import java.util.UUID
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
@@ -112,6 +123,34 @@ fun ChatWorkbenchScreen(
     val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf(ChatUiState()) }
     val listState = rememberLazyListState()
+    val imeInsets = WindowInsets.ime
+    val navBarInsets = WindowInsets.navigationBars
+    val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
+    val bottomNavReservedPx = remember(density) { with(density) { 58.dp.roundToPx() } }
+    val latestComposerText by rememberUpdatedState(state.composerText)
+
+    // Evaluated strictly inside graphicsLayer { } so IME animation is 100% GPU-only with zero relayout.
+    val imeShiftPx: Density.() -> Float = remember(imeInsets, navBarInsets, bottomNavReservedPx) {
+        {
+            val imeBottom = imeInsets.getBottom(this)
+            val navBottom = navBarInsets.getBottom(this)
+            val reservedBottom = bottomNavReservedPx + navBottom
+            (imeBottom - reservedBottom).coerceAtLeast(0).toFloat()
+        }
+    }
+
+    var wasImeVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(imeInsets, density) {
+        snapshotFlow { imeInsets.getBottom(density) > 0 }
+            .distinctUntilChanged()
+            .collect { visible ->
+                if (wasImeVisible && !visible && latestComposerText.isEmpty()) {
+                    focusManager.clearFocus()
+                }
+                wasImeVisible = visible
+            }
+    }
 
     val emptyPromptErr = stringResource(R.string.chat_error_empty_prompt)
     val noModelErr = stringResource(R.string.chat_error_no_model)
@@ -302,6 +341,11 @@ fun ChatWorkbenchScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .clipToBounds()
+                    .graphicsLayer {
+                        val shift = imeShiftPx()
+                        translationY = -(shift * 0.42f).coerceAtMost(96.dp.toPx())
+                    }
                     .padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.Start,
@@ -338,7 +382,24 @@ fun ChatWorkbenchScreen(
                 state = listState,
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .clipToBounds()
+                    .graphicsLayer {
+                        val fullShift = imeShiftPx()
+                        if (fullShift <= 0f) {
+                            translationY = 0f
+                        } else {
+                            val info = listState.layoutInfo
+                            val lastItem = info.visibleItemsInfo.lastOrNull()
+                            val freeSpaceBelow = if (lastItem == null || lastItem.index < info.totalItemsCount - 1) {
+                                0f
+                            } else {
+                                val contentBottom = (lastItem.offset + lastItem.size + info.afterContentPadding).toFloat()
+                                (info.viewportEndOffset - contentBottom).coerceAtLeast(0f)
+                            }
+                            translationY = -(fullShift - freeSpaceBelow).coerceAtLeast(0f)
+                        }
+                    },
                 contentPadding = PaddingValues(
                     horizontal = DawnSpacing.screenH,
                     vertical = DawnSpacing.md,
@@ -355,49 +416,61 @@ fun ChatWorkbenchScreen(
             }
         }
 
-        DawnComposerCapsule(
-            value = state.composerText,
-            onValueChange = { state = state.copy(composerText = it, errorMessage = null) },
-            placeholder = stringResource(
-                if (state.isStreaming) {
-                    R.string.chat_composer_streaming_placeholder
-                } else {
-                    R.string.chat_composer_placeholder
-                },
-            ),
-            onSend = { submitPrompt(state.composerText) },
-            isStreaming = state.isStreaming,
-            onStop = { stopActiveRun() },
-            onAttachClick = { state = state.copy(showAttachSheet = true) },
-            topSlot = if (state.attachedFiles.isNotEmpty()) {
-                {
-                    AttachmentChipRow(
-                        files = state.attachedFiles,
-                        onRemove = { file ->
-                            state = state.copy(attachedFiles = state.attachedFiles - file)
-                        },
-                    )
-                }
-            } else {
-                null
-            },
-            leadingSlot = {
-                DawnModelChip(
-                    label = activeModelChipLabel,
-                    leadingIcon = DawnRoundedIcons.Bolt,
-                    onClick = { state = state.copy(showModelSheet = true) },
-                )
-                ContextUsageRing(
-                    snapshot = contextSnapshot,
-                    onClick = { state = state.copy(showContextSheet = true) },
-                )
-            },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(onSend = { submitPrompt(state.composerText) }),
+        Box(
             modifier = Modifier
-                .padding(horizontal = DawnSpacing.screenH)
-                .padding(top = DawnSpacing.xs, bottom = DawnSpacing.md),
-        )
+                .fillMaxWidth()
+                .graphicsLayer { translationY = -imeShiftPx() }
+                .background(DawnPalette.bgCanvas()),
+        ) {
+            DawnComposerCapsule(
+                value = state.composerText,
+                onValueChange = { state = state.copy(composerText = it, errorMessage = null) },
+                placeholder = stringResource(
+                    if (state.isStreaming) {
+                        R.string.chat_composer_streaming_placeholder
+                    } else {
+                        R.string.chat_composer_placeholder
+                    },
+                ),
+                onSend = { submitPrompt(state.composerText) },
+                isStreaming = state.isStreaming,
+                onStop = { stopActiveRun() },
+                onAttachClick = { state = state.copy(showAttachSheet = true) },
+                topSlot = if (state.attachedFiles.isNotEmpty()) {
+                    {
+                        AttachmentChipRow(
+                            files = state.attachedFiles,
+                            onRemove = { file ->
+                                state = state.copy(attachedFiles = state.attachedFiles - file)
+                            },
+                        )
+                    }
+                } else {
+                    null
+                },
+                leadingSlot = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        DawnModelChip(
+                            label = activeModelChipLabel,
+                            leadingIcon = DawnRoundedIcons.Bolt,
+                            onClick = { state = state.copy(showModelSheet = true) },
+                        )
+                        ContextUsageRing(
+                            snapshot = contextSnapshot,
+                            onClick = { state = state.copy(showContextSheet = true) },
+                        )
+                    }
+                },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { submitPrompt(state.composerText) }),
+                modifier = Modifier
+                    .padding(horizontal = DawnSpacing.screenH)
+                    .padding(top = DawnSpacing.xs, bottom = DawnSpacing.md),
+            )
+        }
     }
 
     if (state.showAttachSheet) {
@@ -898,22 +971,22 @@ private fun ModelPickerSheet(
                         )
                     }
                 }
-            }
 
-            DawnSectionGroup {
-                DawnListRow(
-                    title = stringResource(R.string.chat_model_manage_keys),
-                    leading = {
-                        Icon(
-                            imageVector = Icons.Rounded.Key,
-                            contentDescription = null,
-                            tint = DawnPalette.textPrimary(),
-                            modifier = Modifier.size(19.dp),
-                        )
-                    },
-                    showChevron = true,
-                    onClick = onOpenKeyPool,
-                )
+                DawnSectionGroup {
+                    DawnListRow(
+                        title = stringResource(R.string.chat_model_manage_keys),
+                        leading = {
+                            Icon(
+                                imageVector = Icons.Rounded.Key,
+                                contentDescription = null,
+                                tint = DawnPalette.textPrimary(),
+                                modifier = Modifier.size(19.dp),
+                            )
+                        },
+                        showChevron = true,
+                        onClick = onOpenKeyPool,
+                    )
+                }
             }
             Spacer(modifier = Modifier.height(DawnSpacing.xs))
         }
@@ -1001,7 +1074,7 @@ private fun ContextUsageRing(
 
     Box(
         modifier = Modifier
-            .size(32.dp)
+            .size(width = 28.dp, height = 32.dp)
             .clip(CircleShape)
             .semantics { contentDescription = ringDesc }
             .clickable(role = Role.Button, onClick = onClick),
