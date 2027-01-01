@@ -6,6 +6,13 @@ import com.huayu.agent.bridge.contracts.AuthzPlane
 import com.huayu.agent.bridge.contracts.CoreRpcClient
 import com.huayu.agent.bridge.contracts.CoreRpcRequest
 import com.huayu.agent.bridge.contracts.CredentialRef
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.InvalidPathException
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.Paths
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -66,6 +73,9 @@ object HyzukuProtectedPaths {
     const val REASON_REDB_PROTECTED: String = "PROTECTED_PATH_REDB"
     const val REASON_KEYSTORE_PROTECTED: String = "PROTECTED_PATH_KEYSTORE"
     const val REASON_APP_SECRET_PROTECTED: String = "PROTECTED_PATH_APP_SECRET"
+    const val REASON_SYMLINK_UNRESOLVED: String = "PROTECTED_PATH_SYMLINK_UNRESOLVED"
+
+    private const val MAX_SYMLINK_DEPTH = 40
 
     private val REDB_EXTENSIONS = listOf(".redb", ".redb-lock", ".redb.tmp", ".redb.bak", ".redb.wal")
     private val KEYSTORE_EXTENSIONS = listOf(".keystore", ".jks", ".bks", ".p12", ".pfx")
@@ -78,9 +88,148 @@ object HyzukuProtectedPaths {
         "credential_vault",
         "hyzuku_grants.xml",
     )
+    private val QUOTED_SEGMENT_REGEX = Regex("""'([^']+)'|"([^"]+)"""")
+
+    private data class ProtectedPrefixRule(
+        val prefix: String,
+        val reasonCode: String,
+    )
+
+    private data class ProtectedPathRules(
+        val protectedPrefixes: List<ProtectedPrefixRule>,
+    )
 
     fun evaluate(rawPath: String, appDataDir: String? = null): ProtectedPathVerdict {
         if (rawPath.isBlank()) return ProtectedPathVerdict.Allowed
+        val rules = buildRules(appDataDir)
+        val unwrapped = unwrapRawPath(rawPath)
+        if (unwrapped.contains('\u0000')) {
+            return ProtectedPathVerdict.Denied(REASON_SYMLINK_UNRESOLVED)
+        }
+
+        // 1. Lexical check on the raw normalized path (fast-path & covers non-existent paths).
+        val lexicalVerdict = evaluateLexical(unwrapped, rules)
+        if (lexicalVerdict is ProtectedPathVerdict.Denied) return lexicalVerdict
+
+        // 2. Real-path / no-follow boundary walk across every existing prefix and symlink hop.
+        val realPathVerdict = evaluateRealPathBoundaries(unwrapped, rules)
+        if (realPathVerdict is ProtectedPathVerdict.Denied) return realPathVerdict
+
+        return ProtectedPathVerdict.Allowed
+    }
+
+    fun isProtected(rawPath: String, appDataDir: String? = null): Boolean =
+        evaluate(rawPath, appDataDir) is ProtectedPathVerdict.Denied
+
+    /**
+     * Scans command arguments (including `--flag=/path`, quoted segments, and `file://` URIs)
+     * and returns the first protected-path denial verdict, or null if all arguments are safe.
+     */
+    fun findDeniedInArgs(
+        args: List<String>,
+        appDataDir: String? = null,
+    ): ProtectedPathVerdict.Denied? {
+        for (rawArg in args) {
+            val candidates = extractPathCandidates(rawArg)
+            for (candidate in candidates) {
+                val verdict = evaluate(candidate, appDataDir)
+                if (verdict is ProtectedPathVerdict.Denied) {
+                    return verdict
+                }
+            }
+        }
+        return null
+    }
+
+    internal fun normalizePath(rawPath: String): String {
+        var value = unwrapRawPath(rawPath).replace('\\', '/')
+        val isAbsolute = value.startsWith('/')
+        val resolved = ArrayDeque<String>()
+        for (segment in value.split('/')) {
+            when (segment) {
+                "", "." -> Unit
+                ".." -> if (resolved.isNotEmpty() && resolved.last() != "..") {
+                    resolved.removeLast()
+                } else if (!isAbsolute) {
+                    resolved.addLast("..")
+                }
+                else -> resolved.addLast(segment)
+            }
+        }
+        val joined = resolved.joinToString("/")
+        return if (isAbsolute) "/$joined" else joined
+    }
+
+    private fun unwrapRawPath(rawPath: String): String {
+        var value = rawPath.trim().trim('"', '\'')
+        if (value.startsWith("file://", ignoreCase = true)) {
+            value = value.substring("file://".length)
+            // Normalize Windows file:///C:/... URIs so java.nio.file.Paths accepts them.
+            if (value.length >= 3 && value[0] == '/' && value[1].isLetter() && value[2] == ':') {
+                value = value.substring(1)
+            }
+        }
+        repeat(2) {
+            value = value
+                .replace("%2e", ".", ignoreCase = true)
+                .replace("%2f", "/", ignoreCase = true)
+                .replace("%5c", "\\", ignoreCase = true)
+        }
+        return value
+    }
+
+    private fun buildRules(appDataDir: String?): ProtectedPathRules {
+        if (appDataDir.isNullOrBlank()) {
+            return ProtectedPathRules(emptyList())
+        }
+        val bases = LinkedHashSet<String>()
+        val unwrappedBase = unwrapRawPath(appDataDir)
+        bases.add(normalizePath(unwrappedBase).lowercase().trimEnd('/'))
+        try {
+            val basePath = Paths.get(unwrappedBase)
+            runCatching { basePath.toFile().canonicalFile.path }.getOrNull()?.let {
+                bases.add(normalizePath(it).lowercase().trimEnd('/'))
+            }
+            if (Files.exists(basePath)) {
+                runCatching { basePath.toRealPath().toString() }.getOrNull()?.let {
+                    bases.add(normalizePath(it).lowercase().trimEnd('/'))
+                }
+            }
+        } catch (_: InvalidPathException) {
+            // Non-local path syntax; keep lexical base only.
+        }
+
+        val prefixMap = LinkedHashMap<String, String>()
+        for (base in bases) {
+            if (base.isEmpty()) continue
+            val subdirs = listOf(
+                "$base/shared_prefs" to REASON_APP_SECRET_PROTECTED,
+                "$base/files/redb" to REASON_REDB_PROTECTED,
+                "$base/files/vault" to REASON_APP_SECRET_PROTECTED,
+                "$base/files/secrets" to REASON_APP_SECRET_PROTECTED,
+                "$base/no_backup/keystore" to REASON_KEYSTORE_PROTECTED,
+                "$base/databases" to REASON_APP_SECRET_PROTECTED,
+            )
+            for ((subdir, reason) in subdirs) {
+                prefixMap.putIfAbsent(subdir, reason)
+                try {
+                    val subPath = Paths.get(subdir)
+                    if (Files.exists(subPath)) {
+                        runCatching { subPath.toRealPath().toString() }.getOrNull()?.let { real ->
+                            prefixMap.putIfAbsent(normalizePath(real).lowercase().trimEnd('/'), reason)
+                        }
+                    }
+                } catch (_: InvalidPathException) {
+                    // Ignore non-native syntax on host OS.
+                }
+            }
+        }
+        return ProtectedPathRules(
+            protectedPrefixes = prefixMap.map { (prefix, reason) -> ProtectedPrefixRule(prefix, reason) },
+        )
+    }
+
+    private fun evaluateLexical(rawPath: String, rules: ProtectedPathRules): ProtectedPathVerdict {
         val normalized = normalizePath(rawPath)
         val lower = normalized.lowercase()
 
@@ -123,82 +272,379 @@ object HyzukuProtectedPaths {
             return ProtectedPathVerdict.Denied(REASON_APP_SECRET_PROTECTED)
         }
 
-        // 4. Protect explicit app private data subdirectories when supplied.
-        if (!appDataDir.isNullOrBlank()) {
-            val base = normalizePath(appDataDir).lowercase().trimEnd('/')
-            val protectedSubdirs = listOf(
-                "$base/shared_prefs",
-                "$base/files/redb",
-                "$base/files/vault",
-                "$base/files/secrets",
-                "$base/no_backup/keystore",
-                "$base/databases",
-            )
-            for (prefix in protectedSubdirs) {
-                if (lower == prefix || lower.startsWith("$prefix/")) {
-                    val reason = when {
-                        prefix.endsWith("/redb") -> REASON_REDB_PROTECTED
-                        prefix.endsWith("/keystore") -> REASON_KEYSTORE_PROTECTED
-                        else -> REASON_APP_SECRET_PROTECTED
-                    }
-                    return ProtectedPathVerdict.Denied(reason)
-                }
+        // 4. Protect explicit app private data subdirectories (lexical & canonical bases).
+        for (rule in rules.protectedPrefixes) {
+            if (lower == rule.prefix || lower.startsWith("${rule.prefix}/")) {
+                return ProtectedPathVerdict.Denied(rule.reasonCode)
             }
         }
 
         return ProtectedPathVerdict.Allowed
     }
 
-    fun isProtected(rawPath: String, appDataDir: String? = null): Boolean =
-        evaluate(rawPath, appDataDir) is ProtectedPathVerdict.Denied
+    private fun evaluateRealPathBoundaries(
+        unwrapped: String,
+        rules: ProtectedPathRules,
+    ): ProtectedPathVerdict {
+        val rawFsPath = try {
+            Paths.get(unwrapped)
+        } catch (_: InvalidPathException) {
+            return ProtectedPathVerdict.Allowed
+        }
 
-    /**
-     * Scans command arguments (including `--flag=/path`, quoted segments, and `file://` URIs)
-     * and returns the first protected-path denial verdict, or null if all arguments are safe.
-     */
-    fun findDeniedInArgs(
-        args: List<String>,
-        appDataDir: String? = null,
-    ): ProtectedPathVerdict.Denied? {
-        for (rawArg in args) {
-            val candidates = extractPathCandidates(rawArg)
-            for (candidate in candidates) {
-                val verdict = evaluate(candidate, appDataDir)
-                if (verdict is ProtectedPathVerdict.Denied) {
-                    return verdict
-                }
+        val hasPathSyntax = rawFsPath.isAbsolute ||
+            unwrapped.contains('/') ||
+            unwrapped.contains('\\') ||
+            unwrapped.startsWith('.')
+
+        if (!hasPathSyntax) {
+            val bareExistsOrLink = try {
+                Files.isSymbolicLink(rawFsPath) ||
+                    Files.exists(rawFsPath, LinkOption.NOFOLLOW_LINKS)
+            } catch (_: SecurityException) {
+                return ProtectedPathVerdict.Denied(REASON_SYMLINK_UNRESOLVED)
+            }
+            if (!bareExistsOrLink) {
+                return ProtectedPathVerdict.Allowed
             }
         }
-        return null
+
+        val startBase = try {
+            when {
+                rawFsPath.isAbsolute -> rawFsPath.root
+                unwrapped.startsWith('/') || unwrapped.startsWith('\\') -> rawFsPath.toAbsolutePath().root
+                else -> Paths.get("").toAbsolutePath().normalize()
+            }
+        } catch (_: IOException) {
+            return ProtectedPathVerdict.Denied(REASON_SYMLINK_UNRESOLVED)
+        } catch (_: SecurityException) {
+            return ProtectedPathVerdict.Denied(REASON_SYMLINK_UNRESOLVED)
+        } ?: return ProtectedPathVerdict.Allowed
+
+        return walkAndValidate(
+            base = startBase,
+            relativeOrAbsolute = rawFsPath,
+            rules = rules,
+            depth = 0,
+            visitedLinks = emptySet(),
+            checkPrefixLexical = rawFsPath.isAbsolute || unwrapped.startsWith('/') || unwrapped.startsWith('\\'),
+        )
     }
 
-    internal fun normalizePath(rawPath: String): String {
-        var value = rawPath.trim().trim('"', '\'')
-        if (value.startsWith("file://", ignoreCase = true)) {
-            value = value.substring("file://".length)
+    private fun walkAndValidate(
+        base: Path,
+        relativeOrAbsolute: Path,
+        rules: ProtectedPathRules,
+        depth: Int,
+        visitedLinks: Set<Path>,
+        checkPrefixLexical: Boolean,
+    ): ProtectedPathVerdict {
+        if (depth > MAX_SYMLINK_DEPTH) {
+            return ProtectedPathVerdict.Denied(REASON_SYMLINK_UNRESOLVED)
         }
-        repeat(2) {
-            value = value
-                .replace("%2e", ".", ignoreCase = true)
-                .replace("%2f", "/", ignoreCase = true)
-                .replace("%5c", "\\", ignoreCase = true)
-        }
-        value = value.replace('\\', '/')
-        val isAbsolute = value.startsWith('/')
-        val resolved = ArrayDeque<String>()
-        for (segment in value.split('/')) {
-            when (segment) {
-                "", "." -> Unit
-                ".." -> if (resolved.isNotEmpty() && resolved.last() != "..") {
-                    resolved.removeLast()
-                } else if (!isAbsolute) {
-                    resolved.addLast("..")
-                }
-                else -> resolved.addLast(segment)
+
+        var current = try {
+            if (relativeOrAbsolute.isAbsolute) relativeOrAbsolute.root else base
+        } catch (_: SecurityException) {
+            return ProtectedPathVerdict.Denied(REASON_SYMLINK_UNRESOLVED)
+        } ?: return ProtectedPathVerdict.Allowed
+
+        // When anchoring on cwd for a relative path, inspect existing cwd prefixes for symlinks
+        // without falsely failing on unrelated folder names in the host working directory.
+        if (!relativeOrAbsolute.isAbsolute && current.nameCount > 0 && current.root != null) {
+            when (
+                val anchorResult = inspectAncestorChainForLinks(
+                    anchor = current,
+                    rules = rules,
+                    depth = depth,
+                    visitedLinks = visitedLinks,
+                )
+            ) {
+                is BoundaryStep.Denied -> return anchorResult.verdict
+                is BoundaryStep.Advance -> current = anchorResult.resolvedPath
             }
         }
-        val joined = resolved.joinToString("/")
-        return if (isAbsolute) "/$joined" else joined
+
+        val remaining = ArrayDeque<String>(relativeOrAbsolute.nameCount)
+        for (i in 0 until relativeOrAbsolute.nameCount) {
+            remaining.addLast(relativeOrAbsolute.getName(i).toString())
+        }
+
+        while (remaining.isNotEmpty()) {
+            val segment = remaining.removeFirst()
+            if (segment.isEmpty() || segment == ".") continue
+            if (segment == "..") {
+                current = current.parent ?: current
+                val dotDotCheck = evaluateLexical(current.toString(), rules)
+                if (dotDotCheck is ProtectedPathVerdict.Denied) {
+                    if (checkPrefixLexical || isProtectedPrefixMatch(current.toString(), rules)) {
+                        return dotDotCheck
+                    }
+                }
+                continue
+            }
+
+            val next = try {
+                current.resolve(segment)
+            } catch (_: InvalidPathException) {
+                return ProtectedPathVerdict.Allowed
+            }
+
+            val linkCheck = inspectSingleBoundary(
+                next = next,
+                currentParent = current,
+                rules = rules,
+                depth = depth,
+                visitedLinks = visitedLinks,
+                checkNonLinkLexical = checkPrefixLexical,
+            )
+            when (linkCheck) {
+                is BoundaryStep.Denied -> return linkCheck.verdict
+                is BoundaryStep.Advance -> current = linkCheck.resolvedPath
+            }
+        }
+
+        return ProtectedPathVerdict.Allowed
+    }
+
+    private fun inspectAncestorChainForLinks(
+        anchor: Path,
+        rules: ProtectedPathRules,
+        depth: Int,
+        visitedLinks: Set<Path>,
+    ): BoundaryStep {
+        val root = anchor.root ?: return BoundaryStep.Advance(anchor)
+        var current = root
+        for (i in 0 until anchor.nameCount) {
+            val next = current.resolve(anchor.getName(i))
+            val isLink = try {
+                Files.isSymbolicLink(next)
+            } catch (_: SecurityException) {
+                return BoundaryStep.Denied(ProtectedPathVerdict.Denied(REASON_SYMLINK_UNRESOLVED))
+            }
+            if (isLink) {
+                val verdict = resolveAndCheckLink(
+                    linkPath = next,
+                    currentParent = current,
+                    rules = rules,
+                    depth = depth,
+                    visitedLinks = visitedLinks,
+                    allowReadLink = true,
+                )
+                if (verdict is BoundaryStep.Denied) return verdict
+                current = (verdict as BoundaryStep.Advance).resolvedPath
+            } else {
+                current = next
+            }
+        }
+        return BoundaryStep.Advance(current)
+    }
+
+    private sealed interface BoundaryStep {
+        data class Advance(val resolvedPath: Path) : BoundaryStep
+        data class Denied(val verdict: ProtectedPathVerdict.Denied) : BoundaryStep
+    }
+
+    private fun inspectSingleBoundary(
+        next: Path,
+        currentParent: Path,
+        rules: ProtectedPathRules,
+        depth: Int,
+        visitedLinks: Set<Path>,
+        checkNonLinkLexical: Boolean,
+    ): BoundaryStep {
+        val isLink = try {
+            Files.isSymbolicLink(next)
+        } catch (_: SecurityException) {
+            return BoundaryStep.Denied(ProtectedPathVerdict.Denied(REASON_SYMLINK_UNRESOLVED))
+        }
+        if (isLink) {
+            return resolveAndCheckLink(
+                linkPath = next,
+                currentParent = currentParent,
+                rules = rules,
+                depth = depth,
+                visitedLinks = visitedLinks,
+                allowReadLink = true,
+            )
+        }
+
+        val existsNoFollow = try {
+            Files.exists(next, LinkOption.NOFOLLOW_LINKS)
+        } catch (_: SecurityException) {
+            return BoundaryStep.Denied(ProtectedPathVerdict.Denied(REASON_SYMLINK_UNRESOLVED))
+        }
+
+        if (!existsNoFollow) {
+            val lexical = evaluateLexical(next.toString(), rules)
+            if (lexical is ProtectedPathVerdict.Denied &&
+                (checkNonLinkLexical || isProtectedPrefixMatch(next.toString(), rules))
+            ) {
+                return BoundaryStep.Denied(lexical)
+            }
+            return BoundaryStep.Advance(next)
+        }
+
+        // Detect non-POSIX reparse points / NTFS directory junctions where isSymbolicLink() is false.
+        val isOtherReparse = try {
+            Files.readAttributes(next, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).isOther
+        } catch (_: IOException) {
+            return BoundaryStep.Denied(ProtectedPathVerdict.Denied(REASON_SYMLINK_UNRESOLVED))
+        } catch (_: SecurityException) {
+            return BoundaryStep.Denied(ProtectedPathVerdict.Denied(REASON_SYMLINK_UNRESOLVED))
+        }
+
+        val noFollowReal = try {
+            next.toRealPath(LinkOption.NOFOLLOW_LINKS)
+        } catch (_: IOException) {
+            return BoundaryStep.Denied(ProtectedPathVerdict.Denied(REASON_SYMLINK_UNRESOLVED))
+        } catch (_: SecurityException) {
+            return BoundaryStep.Denied(ProtectedPathVerdict.Denied(REASON_SYMLINK_UNRESOLVED))
+        }
+
+        if (isOtherReparse) {
+            val followed = try {
+                next.toRealPath()
+            } catch (_: IOException) {
+                return BoundaryStep.Denied(ProtectedPathVerdict.Denied(REASON_SYMLINK_UNRESOLVED))
+            } catch (_: SecurityException) {
+                return BoundaryStep.Denied(ProtectedPathVerdict.Denied(REASON_SYMLINK_UNRESOLVED))
+            }
+            if (followed != noFollowReal) {
+                return resolveAndCheckLink(
+                    linkPath = next,
+                    currentParent = currentParent,
+                    rules = rules,
+                    depth = depth,
+                    visitedLinks = visitedLinks,
+                    allowReadLink = false,
+                )
+            }
+        }
+
+        val canonical = try {
+            next.toFile().canonicalFile.toPath()
+        } catch (_: IOException) {
+            return BoundaryStep.Denied(ProtectedPathVerdict.Denied(REASON_SYMLINK_UNRESOLVED))
+        } catch (_: SecurityException) {
+            return BoundaryStep.Denied(ProtectedPathVerdict.Denied(REASON_SYMLINK_UNRESOLVED))
+        }
+
+        if (checkNonLinkLexical || isProtectedPrefixMatch(noFollowReal.toString(), rules) ||
+            isProtectedPrefixMatch(canonical.toString(), rules)
+        ) {
+            val noFollowVerdict = evaluateLexical(noFollowReal.toString(), rules)
+            if (noFollowVerdict is ProtectedPathVerdict.Denied) {
+                return BoundaryStep.Denied(noFollowVerdict)
+            }
+            val canonicalVerdict = evaluateLexical(canonical.toString(), rules)
+            if (canonicalVerdict is ProtectedPathVerdict.Denied) {
+                return BoundaryStep.Denied(canonicalVerdict)
+            }
+        }
+
+        return BoundaryStep.Advance(noFollowReal)
+    }
+
+    private fun resolveAndCheckLink(
+        linkPath: Path,
+        currentParent: Path,
+        rules: ProtectedPathRules,
+        depth: Int,
+        visitedLinks: Set<Path>,
+        allowReadLink: Boolean,
+    ): BoundaryStep {
+        if (depth >= MAX_SYMLINK_DEPTH) {
+            return BoundaryStep.Denied(ProtectedPathVerdict.Denied(REASON_SYMLINK_UNRESOLVED))
+        }
+        val linkKey = linkPath.toAbsolutePath().normalize()
+        if (linkKey in visitedLinks) {
+            return BoundaryStep.Denied(ProtectedPathVerdict.Denied(REASON_SYMLINK_UNRESOLVED))
+        }
+        val nextVisited = visitedLinks + linkKey
+
+        // Inspect raw link target first so dangling symlinks aimed at protected paths
+        // report the exact protected-path reason code.
+        var unresolvedTargetPath: Path? = null
+        if (allowReadLink) {
+            val rawTarget = try {
+                Files.readSymbolicLink(linkPath)
+            } catch (_: IOException) {
+                return BoundaryStep.Denied(ProtectedPathVerdict.Denied(REASON_SYMLINK_UNRESOLVED))
+            } catch (_: SecurityException) {
+                return BoundaryStep.Denied(ProtectedPathVerdict.Denied(REASON_SYMLINK_UNRESOLVED))
+            } catch (_: UnsupportedOperationException) {
+                return BoundaryStep.Denied(ProtectedPathVerdict.Denied(REASON_SYMLINK_UNRESOLVED))
+            }
+
+            val rawTargetVerdict = evaluateLexical(rawTarget.toString(), rules)
+            if (rawTargetVerdict is ProtectedPathVerdict.Denied) {
+                return BoundaryStep.Denied(rawTargetVerdict)
+            }
+
+            val joinedTarget = if (rawTarget.isAbsolute) rawTarget else currentParent.resolve(rawTarget)
+            val joinedVerdict = evaluateLexical(joinedTarget.toString(), rules)
+            if (joinedVerdict is ProtectedPathVerdict.Denied) {
+                return BoundaryStep.Denied(joinedVerdict)
+            }
+            unresolvedTargetPath = joinedTarget
+        }
+
+        // Resolve final real path & canonical file; fail-closed on any resolution error (dangling/loop/access denied).
+        val realTarget = try {
+            linkPath.toRealPath()
+        } catch (_: IOException) {
+            return BoundaryStep.Denied(ProtectedPathVerdict.Denied(REASON_SYMLINK_UNRESOLVED))
+        } catch (_: SecurityException) {
+            return BoundaryStep.Denied(ProtectedPathVerdict.Denied(REASON_SYMLINK_UNRESOLVED))
+        }
+
+        val canonicalTarget = try {
+            linkPath.toFile().canonicalFile.toPath()
+        } catch (_: IOException) {
+            return BoundaryStep.Denied(ProtectedPathVerdict.Denied(REASON_SYMLINK_UNRESOLVED))
+        } catch (_: SecurityException) {
+            return BoundaryStep.Denied(ProtectedPathVerdict.Denied(REASON_SYMLINK_UNRESOLVED))
+        }
+
+        val realVerdict = evaluateLexical(realTarget.toString(), rules)
+        if (realVerdict is ProtectedPathVerdict.Denied) {
+            return BoundaryStep.Denied(realVerdict)
+        }
+        val canonicalVerdict = evaluateLexical(canonicalTarget.toString(), rules)
+        if (canonicalVerdict is ProtectedPathVerdict.Denied) {
+            return BoundaryStep.Denied(canonicalVerdict)
+        }
+
+        // Recursively inspect every intermediate symlink hop along the link target.
+        if (unresolvedTargetPath != null) {
+            val hopAnchor = if (unresolvedTargetPath.isAbsolute) {
+                unresolvedTargetPath.root
+            } else {
+                currentParent
+            }
+            if (hopAnchor != null) {
+                val hopVerdict = walkAndValidate(
+                    base = hopAnchor,
+                    relativeOrAbsolute = unresolvedTargetPath,
+                    rules = rules,
+                    depth = depth + 1,
+                    visitedLinks = nextVisited,
+                    checkPrefixLexical = true,
+                )
+                if (hopVerdict is ProtectedPathVerdict.Denied) {
+                    return BoundaryStep.Denied(hopVerdict)
+                }
+            }
+        }
+
+        return BoundaryStep.Advance(realTarget)
+    }
+
+    private fun isProtectedPrefixMatch(rawPath: String, rules: ProtectedPathRules): Boolean {
+        if (rules.protectedPrefixes.isEmpty()) return false
+        val lower = normalizePath(rawPath).lowercase()
+        return rules.protectedPrefixes.any { lower == it.prefix || lower.startsWith("${it.prefix}/") }
     }
 
     private fun hasSegment(lowerNormalizedPath: String, segment: String): Boolean =
@@ -215,6 +661,12 @@ object HyzukuProtectedPaths {
         val eqIdx = trimmed.indexOf('=')
         if (eqIdx in 1 until trimmed.lastIndex) {
             out.add(trimmed.substring(eqIdx + 1))
+        }
+        for (match in QUOTED_SEGMENT_REGEX.findAll(trimmed)) {
+            val quoted = match.groupValues[1].ifEmpty { match.groupValues[2] }
+            if (quoted.isNotBlank()) {
+                out.add(quoted)
+            }
         }
         if (trimmed.contains(' ') || trimmed.contains('\t')) {
             trimmed.split(Regex("""\s+"""))

@@ -7,7 +7,11 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
 
 class HyzukuGrantStoreTest {
 
@@ -157,6 +161,267 @@ class HyzukuGrantStoreTest {
         assertTrue(HyzukuKeyAliasPolicy.isSafeKeyRef(CredentialRef("hyzuku_tls_client_v1")))
         assertFalse(HyzukuKeyAliasPolicy.isSafeKeyRef(CredentialRef("sk-1234567890abcdef")))
         assertFalse(HyzukuKeyAliasPolicy.isSafeKeyRef(CredentialRef("eyJhbGciOiJIUzI1NiJ9.payload.sig")))
+    }
+
+    @Test
+    fun protectedPaths_lexicalAndCanonicalPrefixAndDotDotBoundaries() = runTest {
+        val tempRoot = Files.createTempDirectory("hyzuku-boundary-lexical-")
+        try {
+            val appDir = Files.createDirectories(tempRoot.resolve("app"))
+            val appDatabases = Files.createDirectories(appDir.resolve("databases"))
+            val appDatabasesPublic = Files.createDirectories(appDir.resolve("databases_public"))
+            val appPublic = Files.createDirectories(appDir.resolve("files/public"))
+            val appRedb = Files.createDirectories(appDir.resolve("files/redb"))
+            val appKeystore = Files.createDirectories(appDir.resolve("no_backup/keystore"))
+            val siblingApp = Files.createDirectories(tempRoot.resolve("app2"))
+            val workspace = Files.createDirectories(tempRoot.resolve("workspace"))
+
+            val dbFile = writeTextFile(appDatabases.resolve("legacy"), "db")
+            val dbPublicFile = writeTextFile(appDatabasesPublic.resolve("ok.txt"), "ok")
+            val redbFile = writeTextFile(appRedb.resolve("huayu_main.redb"), "redb")
+            val ksFile = writeTextFile(appKeystore.resolve("keys.bin"), "ks")
+            val siblingFile = writeTextFile(siblingApp.resolve("readme.md"), "ok")
+            val safeFile = writeTextFile(workspace.resolve("notes.txt"), "ok")
+
+            val store = SharedPreferencesHyzukuGrantStore(InMemoryGrantKeyValueStore())
+            store.save(
+                HyzukuGrantRecord(
+                    granted = true,
+                    updatedAtMs = 100L,
+                    fullAccessGranted = true,
+                ),
+            )
+            val appDataDir = appDir.toString()
+
+            // Direct & canonical protected targets must be denied.
+            assertEquals(
+                ProtectedPathVerdict.Denied(HyzukuProtectedPaths.REASON_REDB_PROTECTED),
+                store.evaluatePathAccess(redbFile.toFile().canonicalPath, appDataDir = appDataDir),
+            )
+            assertEquals(
+                ProtectedPathVerdict.Denied(HyzukuProtectedPaths.REASON_KEYSTORE_PROTECTED),
+                store.evaluatePathAccess(ksFile.toString(), appDataDir = appDataDir),
+            )
+            assertEquals(
+                ProtectedPathVerdict.Denied(HyzukuProtectedPaths.REASON_APP_SECRET_PROTECTED),
+                store.evaluatePathAccess(dbFile.toString(), appDataDir = appDataDir),
+            )
+
+            // Dot-dot escapes and file:// URIs must be denied.
+            val dotDotToRedb = workspace.resolve("../app/files/redb/huayu_main.redb").toString()
+            assertEquals(
+                ProtectedPathVerdict.Denied(HyzukuProtectedPaths.REASON_REDB_PROTECTED),
+                store.evaluatePathAccess(dotDotToRedb, appDataDir = appDataDir),
+            )
+            val dotDotFromPublicToDb = appPublic.resolve("../../databases/legacy").toString()
+            assertEquals(
+                ProtectedPathVerdict.Denied(HyzukuProtectedPaths.REASON_APP_SECRET_PROTECTED),
+                store.evaluatePathAccess(dotDotFromPublicToDb, appDataDir = appDataDir),
+            )
+            assertEquals(
+                ProtectedPathVerdict.Denied(HyzukuProtectedPaths.REASON_REDB_PROTECTED),
+                store.evaluatePathAccess(redbFile.toUri().toString(), appDataDir = appDataDir),
+            )
+            val encodedEscape = appPublic.toUri().toString() + "/%2e%2e/%2e%2e/databases/legacy"
+            assertEquals(
+                ProtectedPathVerdict.Denied(HyzukuProtectedPaths.REASON_APP_SECRET_PROTECTED),
+                store.evaluatePathAccess(encodedEscape, appDataDir = appDataDir),
+            )
+
+            // Null-byte injection fails closed.
+            assertEquals(
+                ProtectedPathVerdict.Denied(HyzukuProtectedPaths.REASON_SYMLINK_UNRESOLVED),
+                store.evaluatePathAccess("${safeFile}\u0000/../../redb/main.redb", appDataDir = appDataDir),
+            )
+
+            // Quoted path with spaces detected by findDeniedInArgs.
+            val spacedDir = Files.createDirectories(tempRoot.resolve("dir with spaces"))
+            val spacedSecret = writeTextFile(spacedDir.resolve("huayu_main.redb"), "secret")
+            assertEquals(
+                ProtectedPathVerdict.Denied(HyzukuProtectedPaths.REASON_REDB_PROTECTED),
+                HyzukuProtectedPaths.findDeniedInArgs(listOf("cat '${spacedSecret}'"), appDataDir = appDataDir),
+            )
+
+            // Benign sibling prefixes & safe files remain allowed.
+            assertEquals(
+                ProtectedPathVerdict.Allowed,
+                store.evaluatePathAccess(safeFile.toString(), appDataDir = appDataDir),
+            )
+            assertEquals(
+                ProtectedPathVerdict.Allowed,
+                store.evaluatePathAccess(siblingFile.toString(), appDataDir = appDataDir),
+            )
+            assertEquals(
+                ProtectedPathVerdict.Allowed,
+                store.evaluatePathAccess(dbPublicFile.toString(), appDataDir = appDataDir),
+            )
+            assertEquals(
+                ProtectedPathVerdict.Allowed,
+                store.evaluatePathAccess("echo", appDataDir = appDataDir),
+            )
+        } finally {
+            tempRoot.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun protectedPaths_realSymlinksAcrossBoundariesAreRejectedAndFailClosed() = runTest {
+        val tempRoot = Files.createTempDirectory("hyzuku-boundary-symlink-")
+        try {
+            val probeTarget = writeTextFile(tempRoot.resolve("probe_target.txt"), "ok")
+            val probeLink = tempRoot.resolve("probe_link.txt")
+            val canCreateSymlinks = tryCreateSymlink(probeLink, probeTarget)
+            assumeTrue("OS/user lacks symlink creation privilege; skipping symlink assertions", canCreateSymlinks)
+
+            val appDir = Files.createDirectories(tempRoot.resolve("app"))
+            val appRedb = Files.createDirectories(appDir.resolve("files/redb"))
+            val appSecrets = Files.createDirectories(appDir.resolve("files/secrets"))
+            val appKeystore = Files.createDirectories(appDir.resolve("no_backup/keystore"))
+            val appPublic = Files.createDirectories(appDir.resolve("files/public"))
+            val appDatabases = Files.createDirectories(appDir.resolve("databases"))
+            val ws = Files.createDirectories(tempRoot.resolve("ws"))
+            val safeDir = Files.createDirectories(tempRoot.resolve("safe_dir"))
+
+            val redbFile = writeTextFile(appRedb.resolve("huayu_main.redb"), "redb")
+            val ksFile = writeTextFile(appKeystore.resolve("device.bin"), "ks")
+            writeTextFile(appDatabases.resolve("store"), "db")
+            val safeFile = writeTextFile(safeDir.resolve("hello.txt"), "hello")
+
+            val store = SharedPreferencesHyzukuGrantStore(InMemoryGrantKeyValueStore())
+            store.save(
+                HyzukuGrantRecord(
+                    granted = true,
+                    updatedAtMs = 100L,
+                    fullAccessGranted = true,
+                ),
+            )
+            val appDataDir = appDir.toString()
+
+            // 1. Direct symlink to protected redb file with benign lexical name.
+            val linkToRedb = ws.resolve("notes.txt")
+            Files.createSymbolicLink(linkToRedb, redbFile)
+            assertEquals(
+                ProtectedPathVerdict.Denied(HyzukuProtectedPaths.REASON_REDB_PROTECTED),
+                store.evaluatePathAccess(linkToRedb.toString(), appDataDir = appDataDir),
+            )
+
+            // 2. Direct symlink to Keystore material.
+            val linkToKs = ws.resolve("avatar.png")
+            Files.createSymbolicLink(linkToKs, ksFile)
+            assertEquals(
+                ProtectedPathVerdict.Denied(HyzukuProtectedPaths.REASON_KEYSTORE_PROTECTED),
+                store.evaluatePathAccess(linkToKs.toString(), appDataDir = appDataDir),
+            )
+
+            // 3. Parent directory symlink to protected dir with non-existent child.
+            val linkToSecretsDir = ws.resolve("docs")
+            Files.createSymbolicLink(linkToSecretsDir, appSecrets)
+            assertEquals(
+                ProtectedPathVerdict.Denied(HyzukuProtectedPaths.REASON_APP_SECRET_PROTECTED),
+                store.evaluatePathAccess(linkToSecretsDir.resolve("new_token.txt").toString(), appDataDir = appDataDir),
+            )
+
+            // 4. Chained symlink (hop1 -> hop2 -> redb).
+            val hop2 = ws.resolve("hop2.txt")
+            val hop1 = ws.resolve("hop1.txt")
+            Files.createSymbolicLink(hop2, redbFile)
+            Files.createSymbolicLink(hop1, hop2)
+            assertEquals(
+                ProtectedPathVerdict.Denied(HyzukuProtectedPaths.REASON_REDB_PROTECTED),
+                store.evaluatePathAccess(hop1.toString(), appDataDir = appDataDir),
+            )
+
+            // 5. Relative symlink pointing into protected redb dir.
+            val nested = Files.createDirectories(ws.resolve("nested"))
+            val relLink = nested.resolve("rel.txt")
+            Files.createSymbolicLink(relLink, nested.relativize(redbFile))
+            assertEquals(
+                ProtectedPathVerdict.Denied(HyzukuProtectedPaths.REASON_REDB_PROTECTED),
+                store.evaluatePathAccess(relLink.toString(), appDataDir = appDataDir),
+            )
+
+            // 6. Symlink to benign app/files/public followed by dot-dot into app/databases.
+            val pubLink = ws.resolve("pub_link")
+            Files.createSymbolicLink(pubLink, appPublic)
+            assertEquals(
+                ProtectedPathVerdict.Denied(HyzukuProtectedPaths.REASON_APP_SECRET_PROTECTED),
+                store.evaluatePathAccess(pubLink.resolve("../../databases/store").toString(), appDataDir = appDataDir),
+            )
+
+            // 7. Dangling symlink to non-existent benign path fails closed.
+            val danglingBenign = ws.resolve("dangling.txt")
+            Files.createSymbolicLink(danglingBenign, ws.resolve("does_not_exist.txt"))
+            assertEquals(
+                ProtectedPathVerdict.Denied(HyzukuProtectedPaths.REASON_SYMLINK_UNRESOLVED),
+                store.evaluatePathAccess(danglingBenign.toString(), appDataDir = appDataDir),
+            )
+
+            // 8. Dangling symlink to non-existent protected path reports exact protected reason.
+            val danglingRedb = ws.resolve("dangling_redb.txt")
+            Files.createSymbolicLink(danglingRedb, appRedb.resolve("future.redb"))
+            assertEquals(
+                ProtectedPathVerdict.Denied(HyzukuProtectedPaths.REASON_REDB_PROTECTED),
+                store.evaluatePathAccess(danglingRedb.toString(), appDataDir = appDataDir),
+            )
+
+            // 9. Circular symlink loop fails closed.
+            val loopA = ws.resolve("loop_a")
+            val loopB = ws.resolve("loop_b")
+            Files.createSymbolicLink(loopA, loopB)
+            Files.createSymbolicLink(loopB, loopA)
+            assertEquals(
+                ProtectedPathVerdict.Denied(HyzukuProtectedPaths.REASON_SYMLINK_UNRESOLVED),
+                store.evaluatePathAccess(loopA.toString(), appDataDir = appDataDir),
+            )
+
+            // 10. Canonical appDataDir alias (app_alias -> app) protects access via real path.
+            val appAlias = tempRoot.resolve("app_alias")
+            Files.createSymbolicLink(appAlias, appDir)
+            assertEquals(
+                ProtectedPathVerdict.Denied(HyzukuProtectedPaths.REASON_APP_SECRET_PROTECTED),
+                store.evaluatePathAccess(appDatabases.resolve("store").toString(), appDataDir = appAlias.toString()),
+            )
+
+            // 11. findDeniedInArgs detects symlinks in flags and file:// URIs.
+            assertEquals(
+                ProtectedPathVerdict.Denied(HyzukuProtectedPaths.REASON_REDB_PROTECTED),
+                HyzukuProtectedPaths.findDeniedInArgs(listOf("--input=$linkToRedb"), appDataDir = appDataDir),
+            )
+            assertEquals(
+                ProtectedPathVerdict.Denied(HyzukuProtectedPaths.REASON_REDB_PROTECTED),
+                HyzukuProtectedPaths.findDeniedInArgs(listOf(linkToRedb.toUri().toString()), appDataDir = appDataDir),
+            )
+
+            // 12. Symlinks pointing to genuinely benign targets remain allowed.
+            val safeFileLink = ws.resolve("safe_file_link.txt")
+            val safeDirLink = ws.resolve("safe_dir_link")
+            Files.createSymbolicLink(safeFileLink, safeFile)
+            Files.createSymbolicLink(safeDirLink, safeDir)
+            assertEquals(
+                ProtectedPathVerdict.Allowed,
+                store.evaluatePathAccess(safeFileLink.toString(), appDataDir = appDataDir),
+            )
+            assertEquals(
+                ProtectedPathVerdict.Allowed,
+                store.evaluatePathAccess(safeDirLink.resolve("hello.txt").toString(), appDataDir = appDataDir),
+            )
+        } finally {
+            tempRoot.toFile().deleteRecursively()
+        }
+    }
+
+    private fun writeTextFile(path: Path, content: String): Path =
+        Files.write(path, content.toByteArray(Charsets.UTF_8))
+
+    private fun tryCreateSymlink(link: Path, target: Path): Boolean = try {
+        Files.createSymbolicLink(link, target)
+        true
+    } catch (_: UnsupportedOperationException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    } catch (_: IOException) {
+        false
     }
 
     private class InMemoryGrantKeyValueStore : GrantKeyValueStore {

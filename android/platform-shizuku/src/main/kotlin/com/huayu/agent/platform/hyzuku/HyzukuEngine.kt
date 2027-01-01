@@ -262,10 +262,11 @@ class HyzukuEngine(
             )
         }
 
-        // Hard-block protected internal paths even under full-access grants.
-        val protectedDenial = HyzukuProtectedPaths.evaluate(request.command, appDataDir)
-            as? ProtectedPathVerdict.Denied
-            ?: HyzukuProtectedPaths.findDeniedInArgs(request.args, appDataDir)
+        // Hard-block protected internal paths (including symlink targets) even under full-access grants.
+        val protectedDenial = HyzukuProtectedPaths.findDeniedInArgs(
+            listOf(request.command) + request.args,
+            appDataDir,
+        )
         if (protectedDenial != null) {
             val reason = "$ERR_PROTECTED_PATH_DENIED:${protectedDenial.reasonCode}"
             recordAudit(
