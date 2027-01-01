@@ -1,0 +1,29 @@
+# Rust
+/target/
+**/target/
+Cargo.lock.bak
+
+# Android / Gradle
+.gradle/
+**/build/
+local.properties
+*.apk
+*.aab
+*.apks
+*.jks
+*.keystore
+signing/
+key.properties
+
+# Local / Temp / Test Artifacts
+tmp/
+artifacts/
+reports/
+.env
+.env.*
+!.env.example
+.idea/
+.vscode/
+*.log
+*.pftrace
+*.redb.bak
