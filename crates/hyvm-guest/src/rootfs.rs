@@ -66,23 +66,52 @@ fn probe(base: &Path) -> io::Result<()> {
     file.close()
 }
 
+#[cfg(target_os = "android")]
+fn payload_directories() -> impl Iterator<Item = PathBuf> {
+    use std::{
+        ffi::{CStr, OsStr},
+        os::unix::ffi::OsStrExt,
+    };
+    [
+        c"AVmPayload_getEncryptedStoragePath",
+        c"AVmPayload_getVmTempDirectory",
+    ]
+    .into_iter()
+    .filter_map(|name| {
+        let symbol = crate::vsock::payload_symbol(name);
+        if symbol.is_null() {
+            return None;
+        }
+        // SAFETY: both optional payload getters have the const char *(void)
+        // ABI. Copy the borrowed path immediately; null means unavailable.
+        unsafe {
+            let get: unsafe extern "C" fn() -> *const libc::c_char = std::mem::transmute(symbol);
+            let ptr = get();
+            if ptr.is_null() {
+                return None;
+            }
+            let bytes = CStr::from_ptr(ptr).to_bytes();
+            (!bytes.is_empty()).then(|| PathBuf::from(OsStr::from_bytes(bytes)))
+        }
+    })
+}
+
 impl Store {
     #[cfg(target_os = "android")]
     pub fn discover() -> Result<Self, String> {
-        let candidates = std::env::var_os("TMPDIR")
+        let tmp = std::env::var_os("TMPDIR")
             .filter(|dir| !dir.is_empty())
-            .map(PathBuf::from)
-            .into_iter()
-            .chain(
-                [
-                    "/data/local/tmp",
-                    "/mnt/encryptedstore",
-                    "/mnt/scratch",
-                    "/dev/shm",
-                    "/tmp",
-                ]
-                .map(PathBuf::from),
-            );
+            .map(PathBuf::from);
+        let candidates = payload_directories().chain(tmp).chain(
+            [
+                "/data/local/tmp",
+                "/mnt/encryptedstore",
+                "/mnt/scratch",
+                "/dev/shm",
+                "/tmp",
+            ]
+            .map(PathBuf::from),
+        );
         // Resolve cwd only if all earlier candidates failed.
         Self::select(
             candidates

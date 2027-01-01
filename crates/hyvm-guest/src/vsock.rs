@@ -91,10 +91,9 @@ pub fn serve() -> io::Result<()> {
     }
 }
 
-fn notify_payload_ready() {
-    // SAFETY: Microdroid exports this C ABI; standalone test environments may omit it.
+pub(crate) fn payload_symbol(name: &std::ffi::CStr) -> *mut libc::c_void {
+    // SAFETY: names are NUL terminated. Keep the payload library loaded for the VM lifetime.
     unsafe {
-        let name = c"AVmPayload_notifyPayloadReady";
         let mut symbol = libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr());
         if symbol.is_null() {
             let library = libc::dlopen(c"libvm_payload.so".as_ptr(), libc::RTLD_NOW);
@@ -102,7 +101,15 @@ fn notify_payload_ready() {
                 symbol = libc::dlsym(library, name.as_ptr());
             }
         }
-        if !symbol.is_null() {
+        symbol
+    }
+}
+
+fn notify_payload_ready() {
+    let symbol = payload_symbol(c"AVmPayload_notifyPayloadReady");
+    if !symbol.is_null() {
+        // SAFETY: Microdroid exports this function with the void(void) ABI.
+        unsafe {
             let notify: unsafe extern "C" fn() = std::mem::transmute(symbol);
             notify();
         }

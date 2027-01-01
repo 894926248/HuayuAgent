@@ -260,6 +260,9 @@ class AndroidAvfVmSessionBridge internal constructor(
             type.getMethod("setPayloadBinaryName", String::class.java).invoke(builder, "libhyvm_guest.so")
             type.getMethod("setProtectedVm", java.lang.Boolean.TYPE).invoke(builder, false)
             type.getMethod("setMemoryBytes", java.lang.Long.TYPE).invoke(builder, 512L shl 20)
+            type.methods.firstOrNull {
+                it.name == "setEncryptedStorageBytes" && it.parameterTypes.singleOrNull() == java.lang.Long.TYPE
+            }?.invoke(builder, 256L shl 20)
             type.methods.firstOrNull { it.name == "setDebugLevel" && it.parameterTypes.singleOrNull() == Integer.TYPE }
                 ?.invoke(builder, configType.getField("DEBUG_LEVEL_NONE").getInt(null))
             val config = type.getMethod("build").invoke(builder)
