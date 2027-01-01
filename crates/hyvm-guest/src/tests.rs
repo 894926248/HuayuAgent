@@ -17,7 +17,14 @@ fn ping_round_trip() {
             || false,
         )
         .unwrap();
-    assert!(String::from_utf8_lossy(&output).contains(r#""id":"p""#));
+    assert_eq!(
+        u32::from_be_bytes(output[..4].try_into().unwrap()) as usize,
+        output.len() - 4
+    );
+    let reply: serde_json::Value = serde_json::from_slice(&output[4..]).unwrap();
+    assert_eq!(reply["id"], "p");
+    assert_eq!(reply["ok"], true);
+    assert_eq!(reply["exitCode"], 0);
 }
 #[test]
 fn command_is_argv_not_shell() {

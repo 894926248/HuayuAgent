@@ -108,6 +108,54 @@ class AvfHyVmRunnerTest {
         bridge.cancelActive(null)
     }
 
+    class VmRegistry {
+        val deleted = mutableListOf<String>()
+        fun delete(name: String) { deleted += name }
+    }
+
+    @Test fun onlyChangedPayloadIsDeletedAndRecreatedOnce() = runTest {
+        val manager = VmRegistry()
+        var starts = 0
+        val result = AndroidAvfVmSessionBridge.withPayloadRecovery(manager) {
+            if (++starts == 1) throw AndroidAvfVmSessionBridge.callbackFailure(2)
+            "ready"
+        }
+        assertEquals("ready", result)
+        assertEquals(listOf("huayu_hyvm"), manager.deleted)
+        for (code in listOf(1, 2, 3)) {
+            manager.deleted.clear()
+            starts = 0
+            val error = runCatching {
+                AndroidAvfVmSessionBridge.withPayloadRecovery(manager) {
+                    starts++
+                    throw AndroidAvfVmSessionBridge.callbackFailure(code)
+                }
+            }.exceptionOrNull()
+            assertTrue(error is AndroidAvfVmSessionBridge.StartFailure)
+            assertEquals(if (code == 2) 2 else 1, starts)
+            assertEquals(starts - 1, manager.deleted.size)
+        }
+    }
+
+    @Test fun pingRetriesOnlyRefusedConnectionsWithinBudget() = runTest {
+        fun failed(message: String) = java.lang.reflect.InvocationTargetException(Exception(java.io.IOException(message)))
+        var attempts = 0
+        val success = AndroidAvfVmSessionBridge.initialPing {
+            if (++attempts < 3) throw failed("ECONNREFUSED")
+            true
+        }
+        assertTrue(success)
+        assertEquals(3, attempts)
+        for ((reason, count) in listOf("Connection refused" to 5, "Denied" to 1)) {
+            attempts = 0
+            val error = runCatching {
+                AndroidAvfVmSessionBridge.initialPing { attempts++; throw failed(reason) }
+            }.exceptionOrNull()
+            assertTrue(error is java.lang.reflect.InvocationTargetException)
+            assertEquals(count, attempts)
+        }
+    }
+
     @Test fun failedStartIsDistinct() = runTest {
         val bridge = AndroidAvfVmSessionBridge({ Any() }) { _, _ -> throw AndroidAvfVmSessionBridge.StartFailure() }
         assertEquals("HYVM_VM_START_FAILED", bridge.execute(folder.root, request).stderr)

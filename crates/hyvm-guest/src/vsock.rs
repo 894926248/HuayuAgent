@@ -52,7 +52,10 @@ pub fn serve() -> io::Result<()> {
         };
         if client < 0 {
             let error = io::Error::last_os_error();
-            if error.kind() == io::ErrorKind::Interrupted {
+            if matches!(
+                error.kind(),
+                io::ErrorKind::Interrupted | io::ErrorKind::ConnectionAborted
+            ) {
                 continue;
             }
             return Err(error);
@@ -63,7 +66,7 @@ pub fn serve() -> io::Result<()> {
         }
         let server = registry.clone();
         // A separate connection must be able to cancel an in-flight exec.
-        thread::Builder::new().spawn(move || {
+        let worker = thread::Builder::new().spawn(move || {
             let disconnected = || {
                 let mut poll = libc::pollfd {
                     fd: stream.as_raw_fd(),
@@ -78,7 +81,13 @@ pub fn serve() -> io::Result<()> {
                 // Reject invalid frames / peer loss by closing just this connection.
                 drop(stream);
             }
-        })?;
+        });
+        if let Err(error) = worker {
+            // EAGAIN drops this client with the closure; preserve the listener for later clients.
+            if error.kind() != io::ErrorKind::WouldBlock {
+                return Err(error);
+            }
+        }
     }
 }
 

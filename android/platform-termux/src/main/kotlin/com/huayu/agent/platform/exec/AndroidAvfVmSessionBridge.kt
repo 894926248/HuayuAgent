@@ -78,13 +78,17 @@ class AndroidAvfVmSessionBridge internal constructor(
         active.forEach { (job, request) -> if (commandId == null || commandId == request.commandId) job.cancel() }
     }
 
-    internal class StartFailure : IOException()
+    internal open class StartFailure : IOException()
+    internal class PayloadChanged : StartFailure()
 
     internal companion object {
         private const val AVF = "android.system.virtualmachine"
         private const val BRIDGE_ERROR = "HYVM_BRIDGE_UNAVAILABLE"
         private const val MAX_FRAME = 1 shl 20
-        private const val PORT = 5678
+        private const val PORT = 5678L
+        private const val VM_NAME = "huayu_hyvm"
+        private const val PING_ATTEMPTS = 5
+        private const val RETRY_MS = 100L
         // A named VM has one lifecycle callback and one owner until close().
         private val lifecycle = Mutex()
 
@@ -112,14 +116,37 @@ class AndroidAvfVmSessionBridge internal constructor(
         }
 
         private fun connect(vm: Any): ParcelFileDescriptor {
-            val method = vm.javaClass.methods.firstOrNull {
-                it.name == "connectToVsockServer" && it.parameterTypes.singleOrNull() in listOf(Integer.TYPE, java.lang.Long.TYPE)
-            } ?: throw NoSuchMethodException("connectToVsockServer")
-            val port: Any = if (method.parameterTypes.single() == Integer.TYPE) PORT else PORT.toLong()
-            return method.invoke(vm, port) as? ParcelFileDescriptor ?: throw IOException(BRIDGE_ERROR)
+            // Android 17 connectToVsockServer(long) starts Binder RPC, not a raw stream.
+            val method = vm.javaClass.getMethod("connectVsock", java.lang.Long.TYPE)
+            if (method.returnType != ParcelFileDescriptor::class.java) throw NoSuchMethodException("connectVsock")
+            try {
+                return method.invoke(vm, PORT) as? ParcelFileDescriptor ?: throw IOException(BRIDGE_ERROR)
+            } catch (error: InvocationTargetException) {
+                val cause = error.targetException
+                android.util.Log.w("HyVm", "connectVsock: ${cause.javaClass.name}, refused=${isNotListening(cause)}")
+                throw error
+            }
         }
 
-        // The descriptor owns both streams. Shutdown wakes blocking reads and writes on cancellation.
+        internal suspend fun <T> initialPing(attempt: suspend () -> T): T {
+            repeat(PING_ATTEMPTS - 1) {
+                try {
+                    return attempt()
+                } catch (error: InvocationTargetException) {
+                    if (!isNotListening(error.targetException)) throw error
+                    delay(RETRY_MS)
+                }
+            }
+            return attempt()
+        }
+
+        // AVF wraps service errors in VirtualMachineException; never log raw service text.
+        private fun isNotListening(error: Throwable) = generateSequence(error) { it.cause }.any {
+            (it is ErrnoException && it.errno == OsConstants.ECONNREFUSED) ||
+                it.message?.contains("ECONNREFUSED") == true ||
+                it.message?.contains("Connection refused", ignoreCase = true) == true
+        }
+
         private suspend fun transact(vm: Any, message: JSONObject, id: String): JSONObject =
             suspendCancellableCoroutine { continuation ->
                 Dispatchers.IO.dispatch(EmptyCoroutineContext) {
@@ -162,6 +189,21 @@ class AndroidAvfVmSessionBridge internal constructor(
         }
 
         private suspend fun runVm(context: Context, manager: Any, request: HyExecRequest) = lifecycle.withLock {
+            withPayloadRecovery(manager) { runVmOnce(context, manager, request) }
+        }
+
+        internal suspend fun <T> withPayloadRecovery(manager: Any, boot: suspend () -> T): T {
+            return try {
+                boot()
+            } catch (_: PayloadChanged) {
+                // runVmOnce has closed the old handle. Never delete on generic startup failures.
+                currentCoroutineContext().ensureActive()
+                manager.javaClass.getMethod("delete", String::class.java).invoke(manager, VM_NAME)
+                boot()
+            }
+        }
+
+        private suspend fun runVmOnce(context: Context, manager: Any, request: HyExecRequest): HyExecResult {
             val configType = Class.forName("$AVF.VirtualMachineConfig")
             val type = Class.forName("${configType.name}\$Builder")
             val builder = type.getConstructor(Context::class.java).newInstance(context)
@@ -173,7 +215,7 @@ class AndroidAvfVmSessionBridge internal constructor(
             val config = type.getMethod("build").invoke(builder)
             val vm = try {
                 manager.javaClass.getMethod("getOrCreate", String::class.java, configType)
-                    .invoke(manager, "huayu_hyvm", config) ?: throw StartFailure()
+                    .invoke(manager, VM_NAME, config) ?: throw StartFailure()
             } catch (e: InvocationTargetException) {
                 throwStart(e)
             }
@@ -181,14 +223,16 @@ class AndroidAvfVmSessionBridge internal constructor(
                 awaitReady(vm)
                 val id = request.commandId ?: UUID.randomUUID().toString()
                 fun message(op: String) = JSONObject().put("op", op).put("id", id)
-                val ping = withTimeoutOrNull(HyExecRequest.DEFAULT_TIMEOUT_MS) { transact(vm, message("ping"), id) }
+                val ping = withTimeoutOrNull(HyExecRequest.DEFAULT_TIMEOUT_MS) {
+                    initialPing { transact(vm, message("ping"), id) }
+                }
                 if (ping == null || ping.get("ok") != true) throw IOException(BRIDGE_ERROR)
                 val exec = message("exec").put("cmd", request.command).put("args", JSONArray(request.args))
                     .put("cwd", request.workingDir).put("env", JSONObject()).put("timeoutMs", request.timeoutMs)
                 val budget = request.timeoutMs.coerceAtMost(Long.MAX_VALUE - HyExecRequest.DEFAULT_TIMEOUT_MS) + HyExecRequest.DEFAULT_TIMEOUT_MS
                 try {
                     val reply = withTimeoutOrNull(budget) { transact(vm, exec, id) } ?: throw IOException(BRIDGE_ERROR)
-                    result(reply, request.maxOutputBytes)
+                    return result(reply, request.maxOutputBytes)
                 } catch (cancelled: CancellationException) {
                     withContext(NonCancellable) {
                         withTimeoutOrNull(HyExecRequest.DEFAULT_TIMEOUT_MS) { transact(vm, message("cancel"), id) }
@@ -199,6 +243,9 @@ class AndroidAvfVmSessionBridge internal constructor(
                 vm.javaClass.getMethod("close").invoke(vm)
             }
         }
+
+        internal fun callbackFailure(code: Int): StartFailure =
+            if (code == 2 /* VirtualMachineCallback.ERROR_PAYLOAD_CHANGED */) PayloadChanged() else StartFailure()
 
         private fun throwStart(error: InvocationTargetException): Nothing {
             val cause = error.targetException
@@ -215,7 +262,8 @@ class AndroidAvfVmSessionBridge internal constructor(
                     "equals" -> proxy === args?.singleOrNull()
                     "toString" -> "HyVmCallback"
                     "onPayloadReady" -> ready.complete(true)
-                    "onError", "onStopped", "onPayloadFinished" -> ready.complete(false)
+                    "onError" -> ready.completeExceptionally(callbackFailure(args!![1] as Int))
+                    "onStopped", "onPayloadFinished" -> ready.complete(false)
                     else -> null
                 }
             }
