@@ -57,30 +57,22 @@ class AvfHyVmRunnerTest {
         expect("HYVM_AVF_UNAVAILABLE", runner(bridge = bridge))
     }
 
-    @Test fun minirootfsAndIncompleteBootArtifactsCannotBoot() = runTest {
+    @Test fun rootfsDoesNotRequireKernelArtifacts() = runTest {
         ready()
-        val bridge = AndroidAvfVmSessionBridge({ Any() }) { _, _ -> error("unexpected session") }
-        expect("HYVM_KERNEL_MISSING", runner(bridge = bridge))
-        val boot = folder.newFolder("boot")
-        File(boot, "Image").writeText("kernel")
-        File(boot, "initrd.img").createNewFile()
-        assertEquals("HYVM_KERNEL_MISSING", bridge.execute(folder.root, request).stderr)
+        val expected = HyExecResult(HyExecBackendKind.HyVm, 7, "guest", "", false, false, 0)
+        val bridge = AndroidAvfVmSessionBridge({ Any() }) { _, req -> assertSame(request, req); expected }
+        assertEquals(expected, bridge.execute(folder.root, request).copy(durationMs = 0))
     }
 
-    private fun guestRoot(): File {
-        val boot = folder.newFolder("boot")
-        File(boot, "vmlinuz").writeText("kernel")
-        File(boot, "initrd.img").writeText("payload")
-        return folder.root
-    }
+    private fun guestRoot(): File = folder.root
+
 
     @Test fun platformRejectionIsRedactedAndNeverRunsOnHost() = runTest {
         val root = guestRoot()
         val manager = Any()
-        val bridge = AndroidAvfVmSessionBridge({ manager }) { service, guest ->
+        val bridge = AndroidAvfVmSessionBridge({ manager }) { service, req ->
             assertSame(manager, service)
-            assertEquals("vmlinuz", guest.kernel.name)
-            assertEquals("initrd.img", guest.initrd.name)
+            assertSame(request, req)
             throw NoSuchMethodException("private")
         }
         val result = bridge.execute(root, request)
@@ -90,7 +82,7 @@ class AvfHyVmRunnerTest {
     }
 
     @Test fun creationWithoutGuestProtocolIsNotSuccess() = runTest {
-        val bridge = AndroidAvfVmSessionBridge({ Any() }) { _, _ -> Unit }
+        val bridge = AndroidAvfVmSessionBridge({ Any() }) { _, _ -> throw java.io.EOFException() }
         assertEquals("HYVM_BRIDGE_UNAVAILABLE", bridge.execute(guestRoot(), request).stderr)
     }
 
@@ -114,6 +106,26 @@ class AvfHyVmRunnerTest {
         assertEquals("HYVM_CANCELLED", other.await().stderr)
         assertEquals("HYVM_CANCELLED", next.await().stderr)
         bridge.cancelActive(null)
+    }
+
+    @Test fun failedStartIsDistinct() = runTest {
+        val bridge = AndroidAvfVmSessionBridge({ Any() }) { _, _ -> throw AndroidAvfVmSessionBridge.StartFailure() }
+        assertEquals("HYVM_VM_START_FAILED", bridge.execute(folder.root, request).stderr)
+    }
+
+    @Test fun framesUseBigEndianByteLengthAndRejectInvalidData() {
+        val bytes = java.io.ByteArrayOutputStream()
+        val body = "花雨".toByteArray()
+        AndroidAvfVmSessionBridge.writeFrame(java.io.DataOutputStream(bytes), body)
+        assertArrayEquals(byteArrayOf(0, 0, 0, 6) + body, bytes.toByteArray())
+        fun decode(frame: ByteArray) = AndroidAvfVmSessionBridge.readFrame(java.io.DataInputStream(frame.inputStream()))
+        assertEquals("花雨", decode(bytes.toByteArray()))
+        for (frame in listOf(ByteArray(4), byteArrayOf(0, 16, 0, 1), byteArrayOf(0, 0, 0, 2, 1), byteArrayOf(0, 0, 0, 1, -1))) {
+            assertThrows(java.io.IOException::class.java) { decode(frame) }
+        }
+        assertThrows(java.io.IOException::class.java) {
+            AndroidAvfVmSessionBridge.writeFrame(java.io.DataOutputStream(bytes), ByteArray(1_048_577))
+        }
     }
 
     @Test fun permissionRevokedAtBinding() = runTest {

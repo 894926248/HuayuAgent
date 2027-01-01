@@ -271,6 +271,12 @@ def _check_rust(root: Path, errors: list[str]) -> tuple[int, int]:
 
         graph.setdefault(crate_name, set())
         rule = RUST_ALLOWED_DEPS.get(crate_name)
+        if rule is None and rel == 'crates/hyvm-guest/Cargo.toml' and crate_name == 'huayu-agent-hyvm-guest':
+            # Microdroid payload is an intentionally isolated standalone crate, not a DAG node.
+            for dep_name, _ in _iter_deps(data, include_dev=False):
+                if dep_name.startswith('huayu-agent-'):
+                    errors.append(f'{rel}: standalone guest payload cannot depend on {dep_name}')
+            continue
         if rule is None:
             errors.append(f'{rel}: unknown crate {crate_name!r} not in 14-crate DAG matrix')
             continue

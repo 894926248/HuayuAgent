@@ -1,0 +1,24 @@
+[workspace]
+
+[package]
+name = "huayu-agent-hyvm-guest"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "hyvm_guest"
+crate-type = ["cdylib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(target_os = "android")'.dependencies]
+libc = "0.2"
+
+[profile.release]
+strip = true
+panic = "abort"
+lto = true
+opt-level = "s"
