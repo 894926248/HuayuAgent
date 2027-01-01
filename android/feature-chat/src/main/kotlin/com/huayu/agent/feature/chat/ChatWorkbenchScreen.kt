@@ -1,20 +1,10 @@
 package com.huayu.agent.feature.chat
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,26 +12,40 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AttachFile
-import androidx.compose.material.icons.outlined.Build
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Psychology
-import androidx.compose.material.icons.outlined.StopCircle
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,30 +54,40 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.huayu.agent.bridge.contracts.CoreRpcClient
-import com.huayu.agent.design.DawnActionButton
-import com.huayu.agent.design.DawnChipRow
+import com.huayu.agent.design.DawnAttachmentTile
+import com.huayu.agent.design.DawnBottomSheet
+import com.huayu.agent.design.DawnChecklistStatus
+import com.huayu.agent.design.DawnComposerCapsule
 import com.huayu.agent.design.DawnCorners
-import com.huayu.agent.design.DawnGhostButton
+import com.huayu.agent.design.DawnEmptyState
 import com.huayu.agent.design.DawnInlineErrorBanner
-import com.huayu.agent.design.DawnMotion
+import com.huayu.agent.design.DawnListRow
+import com.huayu.agent.design.DawnModelChip
 import com.huayu.agent.design.DawnPalette
+import com.huayu.agent.design.DawnProcessToggleRow
+import com.huayu.agent.design.DawnScrollableChipRow
+import com.huayu.agent.design.DawnSectionGroup
+import com.huayu.agent.design.DawnSpacing
+import com.huayu.agent.design.DawnSwitchRow
 import com.huayu.agent.design.DawnTextStyles
-import com.huayu.agent.design.DawnTopBarActionPill
-import com.huayu.agent.design.DawnTopBarIconSlot
+import com.huayu.agent.design.DawnToolChecklistCard
+import com.huayu.agent.design.DawnToolChecklistItem
 import java.util.UUID
 import kotlinx.coroutines.launch
 
 /**
- * WorkBuddy-inspired clean chat workbench styled exclusively with `DawnUI`.
- * Centers the focused composer on an empty session and transitions smoothly into
- * streaming conversation with collapsible reasoning blocks and Tool Loop cards.
+ * WorkBuddy-mobile-aligned chat workbench powered exclusively by DawnUI surface primitives.
+ * Top bar is owned by `MainActivity` (`DawnFloatingTopBar`); this screen renders only the
+ * airy conversation canvas, floating composer capsule, and `+` extension / model / key sheets.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatWorkbenchScreen(
     rpcClient: CoreRpcClient? = null,
@@ -82,14 +96,37 @@ fun ChatWorkbenchScreen(
     val gateway = remember(rpcClient) { ChatRpcGateway(rpcClient) }
     val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf(ChatUiState()) }
+    val listState = rememberLazyListState()
 
     val emptyPromptErr = stringResource(R.string.chat_error_empty_prompt)
     val offlineReply = stringResource(R.string.chat_offline_response)
-    val sampleAttachment = stringResource(R.string.chat_attachment_sample)
     val deterministicErrTemplate = stringResource(R.string.chat_error_deterministic_4xx)
-    val quickPlan = stringResource(R.string.chat_quick_prompt_plan)
-    val quickReview = stringResource(R.string.chat_quick_prompt_review)
-    val quickStatus = stringResource(R.string.chat_quick_prompt_status)
+    val stepSendingLabel = stringResource(R.string.chat_step_sending)
+    val stepFailedLabel = stringResource(R.string.chat_step_failed)
+    val autoLabel = stringResource(R.string.chat_model_auto)
+
+    val quickPrompts = listOf(
+        stringResource(R.string.chat_quick_prompt_plan),
+        stringResource(R.string.chat_quick_prompt_review),
+        stringResource(R.string.chat_quick_prompt_status),
+        stringResource(R.string.chat_quick_prompt_docs),
+    )
+
+    val sampleCamera = stringResource(R.string.chat_attach_sample_camera)
+    val samplePhoto = stringResource(R.string.chat_attach_sample_photo)
+    val sampleFile = stringResource(R.string.chat_attach_sample_file)
+
+    val activeModelChipLabel = if (state.autoRoute) {
+        autoLabel
+    } else {
+        displayModelName(state.activeModel)
+    }
+
+    LaunchedEffect(state.messages.size) {
+        if (state.messages.isNotEmpty()) {
+            listState.animateScrollToItem(state.messages.lastIndex)
+        }
+    }
 
     fun submitPrompt(rawText: String) {
         val text = rawText.trim()
@@ -97,7 +134,24 @@ fun ChatWorkbenchScreen(
             state = state.copy(errorMessage = emptyPromptErr)
             return
         }
-        val userMsg = ChatMessageItem(id = "msg_${UUID.randomUUID()}", isUser = true, content = text)
+        val routedEntry = if (state.autoRoute) {
+            state.keyPool.firstOrNull { it.healthy } ?: state.keyPool.firstOrNull()
+        } else {
+            state.keyPool.firstOrNull { it.channel == state.activeChannel && it.healthy }
+                ?: state.keyPool.firstOrNull { it.channel == state.activeChannel }
+        }
+        val targetChannel = routedEntry?.channel ?: state.activeChannel
+        val targetModel = if (state.autoRoute && routedEntry != null) {
+            defaultModelForChannel(routedEntry.channel)
+        } else {
+            state.activeModel
+        }
+
+        val userMsg = ChatMessageItem(
+            id = "msg_${UUID.randomUUID()}",
+            isUser = true,
+            content = text,
+        )
         val assistantId = "msg_${UUID.randomUUID()}"
         val placeholder = ChatMessageItem(
             id = assistantId,
@@ -107,9 +161,9 @@ fun ChatWorkbenchScreen(
             isStreaming = true,
             toolCalls = listOf(
                 ToolLoopCardModel(
-                    callId = "tc_${UUID.randomUUID()}",
-                    toolName = "core-rpc:chat.send",
-                    summary = "${state.activeChannel}/${state.activeModel}",
+                    callId = "step_${UUID.randomUUID()}",
+                    toolName = stepSendingLabel,
+                    summary = stepSendingLabel,
                     state = ToolLoopState.Dispatching,
                 ),
             ),
@@ -117,14 +171,16 @@ fun ChatWorkbenchScreen(
         state = state.copy(
             messages = state.messages + userMsg + placeholder,
             composerText = "",
+            attachedFiles = emptyList(),
             isStreaming = true,
+            activeRunId = assistantId,
             errorMessage = null,
         )
         scope.launch {
             val result = gateway.sendMessage(
                 prompt = text,
-                channel = state.activeChannel,
-                model = state.activeModel,
+                channel = targetChannel,
+                model = targetModel,
                 compactionEnabled = state.policy.sweetSpotCompactionEnabled,
                 offlineFallback = offlineReply,
             )
@@ -132,15 +188,14 @@ fun ChatWorkbenchScreen(
                 onSuccess = { reply ->
                     state = state.copy(
                         isStreaming = false,
+                        activeRunId = null,
                         messages = state.messages.map { item ->
                             if (item.id == assistantId) {
                                 item.copy(
-                                    content = reply,
-                                    reasoning = "${state.activeChannel} -> ${state.activeModel}",
+                                    content = reply.text,
+                                    reasoning = reply.reasoning,
                                     isStreaming = false,
-                                    toolCalls = item.toolCalls.map {
-                                        it.copy(state = ToolLoopState.Succeeded, durationMs = 42L)
-                                    },
+                                    toolCalls = reply.toolCalls,
                                 )
                             } else {
                                 item
@@ -152,12 +207,20 @@ fun ChatWorkbenchScreen(
                     val code = (err as? ChatRpcFailure)?.code ?: "INTERNAL_ERROR"
                     state = state.copy(
                         isStreaming = false,
+                        activeRunId = null,
                         errorMessage = String.format(deterministicErrTemplate, code),
                         messages = state.messages.map { item ->
                             if (item.id == assistantId) {
                                 item.copy(
                                     isStreaming = false,
-                                    toolCalls = item.toolCalls.map { it.copy(state = ToolLoopState.Failed) },
+                                    toolCalls = listOf(
+                                        ToolLoopCardModel(
+                                            callId = "step_err_${UUID.randomUUID()}",
+                                            toolName = stepFailedLabel,
+                                            summary = stepFailedLabel,
+                                            state = ToolLoopState.Failed,
+                                        ),
+                                    ),
                                 )
                             } else {
                                 item
@@ -169,148 +232,187 @@ fun ChatWorkbenchScreen(
         }
     }
 
+    fun stopActiveRun() {
+        val runId = state.activeRunId
+        state = state.copy(
+            isStreaming = false,
+            activeRunId = null,
+            messages = state.messages.map { item ->
+                if (item.isStreaming) {
+                    item.copy(
+                        isStreaming = false,
+                        toolCalls = item.toolCalls.map { step ->
+                            if (step.state == ToolLoopState.Dispatching || step.state == ToolLoopState.Requested) {
+                                step.copy(state = ToolLoopState.Cancelled)
+                            } else {
+                                step
+                            }
+                        },
+                    )
+                } else {
+                    item
+                }
+            },
+        )
+        if (runId != null) {
+            scope.launch { gateway.cancelRun(runId) }
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(DawnPalette.current().surfaceLayer1)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .background(DawnPalette.bgCanvas())
+            .imePadding(),
     ) {
-        // Header row with channel selector & key pool trigger.
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.chat_title),
-                    style = DawnTextStyles.appBarTitle,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = stringResource(R.string.chat_subtitle),
-                    style = DawnTextStyles.caption,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (state.policy.sweetSpotCompactionEnabled) {
-                Surface(
-                    color = DawnPalette.warningSoft(),
-                    shape = RoundedCornerShape(DawnCorners.chip),
-                    border = BorderStroke(0.75.dp, DawnPalette.warning().copy(alpha = 0.4f)),
-                ) {
-                    Text(
-                        text = stringResource(R.string.chat_compaction_badge),
-                        style = DawnTextStyles.fieldLabel,
-                        color = DawnPalette.warning(),
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
-                }
-            }
-            DawnTopBarActionPill {
-                DawnTopBarIconSlot(
-                    icon = Icons.Outlined.Key,
-                    contentDescription = stringResource(R.string.chat_action_key_pool),
-                    onClick = { state = state.copy(showKeyPoolSheet = true) },
-                )
-            }
-        }
-
-        DawnChipRow(
-            options = listOf("openai", "anthropic", "gemini"),
-            selected = state.activeChannel,
-            labelOf = { it },
-            onSelect = { channel ->
-                val defaultModel = when (channel) {
-                    "anthropic" -> "claude-sonnet-4"
-                    "gemini" -> "gemini-2.5-pro"
-                    else -> "gpt-4.1"
-                }
-                state = state.copy(activeChannel = channel, activeModel = defaultModel)
-            },
-        )
-
         DawnInlineErrorBanner(
             message = state.errorMessage,
             onDismiss = { state = state.copy(errorMessage = null) },
+            modifier = Modifier.padding(horizontal = DawnSpacing.screenH, vertical = DawnSpacing.xs),
         )
 
         if (state.messages.isEmpty()) {
-            // Centered WorkBuddy welcome & focused composer layout.
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp),
+                    .fillMaxWidth(),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(
-                    text = stringResource(R.string.chat_welcome_heading),
-                    style = DawnTextStyles.sectionTitle,
-                    color = MaterialTheme.colorScheme.onSurface,
+                DawnEmptyState(
+                    icon = Icons.Outlined.AutoAwesome,
+                    title = stringResource(R.string.chat_welcome_heading),
                 )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = stringResource(R.string.chat_welcome_body),
-                    style = DawnTextStyles.body,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                FocusedComposerCard(
-                    value = state.composerText,
-                    onValueChange = { state = state.copy(composerText = it, errorMessage = null) },
-                    attachedFiles = state.attachedFiles,
-                    isStreaming = state.isStreaming,
-                    onAttach = {
-                        state = state.copy(
-                            attachedFiles = (state.attachedFiles + sampleAttachment).distinct(),
-                        )
-                    },
-                    onSend = { submitPrompt(state.composerText) },
-                    onStop = {
-                        state = state.copy(isStreaming = false)
-                        scope.launch { gateway.cancelRun("active") }
-                    },
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                DawnChipRow(
-                    options = listOf(quickPlan, quickReview, quickStatus),
-                    selected = "",
+                DawnScrollableChipRow(
+                    options = quickPrompts,
+                    selected = null,
                     labelOf = { it },
                     onSelect = { prompt -> submitPrompt(prompt) },
+                    contentPadding = PaddingValues(horizontal = DawnSpacing.screenH),
                 )
             }
         } else {
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                contentPadding = PaddingValues(vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(
+                    horizontal = DawnSpacing.screenH,
+                    vertical = DawnSpacing.md,
+                ),
+                verticalArrangement = Arrangement.spacedBy(DawnSpacing.lg),
             ) {
                 items(state.messages, key = { it.id }) { msg ->
-                    ChatMessageCard(item = msg)
+                    if (msg.isUser) {
+                        UserMessageBubble(item = msg)
+                    } else {
+                        AssistantMessageBlock(item = msg)
+                    }
                 }
             }
-            FocusedComposerCard(
-                value = state.composerText,
-                onValueChange = { state = state.copy(composerText = it, errorMessage = null) },
-                attachedFiles = state.attachedFiles,
-                isStreaming = state.isStreaming,
-                onAttach = {
-                    state = state.copy(
-                        attachedFiles = (state.attachedFiles + sampleAttachment).distinct(),
-                    )
-                },
-                onSend = { submitPrompt(state.composerText) },
-                onStop = {
-                    state = state.copy(isStreaming = false)
-                    scope.launch { gateway.cancelRun("active") }
-                },
-            )
         }
+
+        DawnComposerCapsule(
+            value = state.composerText,
+            onValueChange = { state = state.copy(composerText = it, errorMessage = null) },
+            placeholder = stringResource(
+                if (state.isStreaming) {
+                    R.string.chat_composer_streaming_placeholder
+                } else {
+                    R.string.chat_composer_placeholder
+                },
+            ),
+            onSend = { submitPrompt(state.composerText) },
+            isStreaming = state.isStreaming,
+            onStop = { stopActiveRun() },
+            onAttachClick = { state = state.copy(showAttachSheet = true) },
+            topSlot = if (state.attachedFiles.isNotEmpty()) {
+                {
+                    AttachmentChipRow(
+                        files = state.attachedFiles,
+                        onRemove = { file ->
+                            state = state.copy(attachedFiles = state.attachedFiles - file)
+                        },
+                    )
+                }
+            } else {
+                null
+            },
+            leadingSlot = {
+                DawnModelChip(
+                    label = activeModelChipLabel,
+                    leadingIcon = Icons.Outlined.AutoAwesome,
+                    onClick = { state = state.copy(showModelSheet = true) },
+                )
+            },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(onSend = { submitPrompt(state.composerText) }),
+            modifier = Modifier
+                .padding(horizontal = DawnSpacing.screenH)
+                .padding(top = DawnSpacing.xs, bottom = DawnSpacing.md),
+        )
+    }
+
+    if (state.showAttachSheet) {
+        ComposerExtensionSheet(
+            modelLabel = activeModelChipLabel,
+            compactionEnabled = state.policy.sweetSpotCompactionEnabled,
+            onToggleCompaction = { enabled ->
+                state = state.copy(
+                    policy = state.policy.copy(sweetSpotCompactionEnabled = enabled),
+                )
+            },
+            onPickCamera = {
+                state = state.copy(
+                    showAttachSheet = false,
+                    attachedFiles = (state.attachedFiles + sampleCamera).distinct(),
+                )
+            },
+            onPickPhoto = {
+                state = state.copy(
+                    showAttachSheet = false,
+                    attachedFiles = (state.attachedFiles + samplePhoto).distinct(),
+                )
+            },
+            onPickFile = {
+                state = state.copy(
+                    showAttachSheet = false,
+                    attachedFiles = (state.attachedFiles + sampleFile).distinct(),
+                )
+            },
+            onOpenModelPicker = {
+                state = state.copy(showAttachSheet = false, showModelSheet = true)
+            },
+            onOpenKeyPool = {
+                state = state.copy(showAttachSheet = false, showKeyPoolSheet = true)
+            },
+            onDismiss = { state = state.copy(showAttachSheet = false) },
+        )
+    }
+
+    if (state.showModelSheet) {
+        ModelPickerSheet(
+            autoRoute = state.autoRoute,
+            activeChannel = state.activeChannel,
+            activeModel = state.activeModel,
+            models = availableModelsForPool(state.keyPool),
+            onSelectAuto = {
+                state = state.copy(autoRoute = true, showModelSheet = false)
+            },
+            onSelectModel = { option ->
+                state = state.copy(
+                    autoRoute = false,
+                    activeChannel = option.channel,
+                    activeModel = option.modelId,
+                    showModelSheet = false,
+                )
+            },
+            onOpenKeyPool = {
+                state = state.copy(showModelSheet = false, showKeyPoolSheet = true)
+            },
+            onDismiss = { state = state.copy(showModelSheet = false) },
+        )
     }
 
     if (state.showKeyPoolSheet) {
@@ -341,256 +443,422 @@ fun ChatWorkbenchScreen(
 }
 
 @Composable
-private fun FocusedComposerCard(
-    value: String,
-    onValueChange: (String) -> Unit,
-    attachedFiles: List<String>,
-    isStreaming: Boolean,
-    onAttach: () -> Unit,
-    onSend: () -> Unit,
-    onStop: () -> Unit,
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val focused by interactionSource.collectIsFocusedAsState()
-    val borderColor by animateColorAsState(
-        targetValue = if (focused) DawnPalette.accent() else DawnPalette.hairline(),
-        animationSpec = tween(DawnMotion.COLOR_TRANSITION_MS),
-        label = "composer_border",
-    )
-    val bgColor by animateColorAsState(
-        targetValue = if (focused) DawnPalette.fieldBgFocused() else DawnPalette.cardBg(),
-        animationSpec = tween(DawnMotion.COLOR_TRANSITION_MS),
-        label = "composer_bg",
-    )
+private fun UserMessageBubble(item: ChatMessageItem) {
+    var expanded by remember(item.id) { mutableStateOf(false) }
+    var canExpand by remember(item.id, item.content) { mutableStateOf(false) }
 
-    Surface(
-        color = bgColor,
-        shape = RoundedCornerShape(DawnCorners.card),
-        border = BorderStroke(if (focused) 1.25.dp else 0.75.dp, borderColor),
+    BoxWithConstraints(
         modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.CenterEnd,
     ) {
+        val bubbleMaxWidth = maxWidth * 0.84f
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .widthIn(min = 48.dp, max = bubbleMaxWidth)
+                .clip(RoundedCornerShape(DawnCorners.bubble))
+                .background(DawnPalette.userBubbleBg())
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Box(modifier = Modifier.fillMaxWidth()) {
-                if (value.isEmpty()) {
+            Text(
+                text = item.content,
+                style = DawnTextStyles.bodyText,
+                color = DawnPalette.textPrimary(),
+                maxLines = if (expanded) Int.MAX_VALUE else 4,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { layoutResult ->
+                    if (!expanded && layoutResult.hasVisualOverflow) {
+                        canExpand = true
+                    }
+                },
+            )
+            if (canExpand) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(DawnCorners.chip))
+                        .clickable(role = Role.Button) { expanded = !expanded }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     Text(
-                        text = stringResource(R.string.chat_composer_placeholder),
-                        style = DawnTextStyles.fieldText,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                    )
-                }
-                BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    interactionSource = interactionSource,
-                    textStyle = DawnTextStyles.fieldText.copy(color = MaterialTheme.colorScheme.onSurface),
-                    cursorBrush = SolidColor(DawnPalette.accent()),
-                    maxLines = 5,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            if (attachedFiles.isNotEmpty()) {
-                Text(
-                    text = stringResource(R.string.chat_attachment_added, attachedFiles.joinToString(", ")),
-                    style = DawnTextStyles.caption,
-                    color = DawnPalette.accent(),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                DawnGhostButton(
-                    text = stringResource(R.string.chat_action_attach),
-                    icon = Icons.Outlined.AttachFile,
-                    onClick = onAttach,
-                )
-                if (isStreaming) {
-                    DawnGhostButton(
-                        text = stringResource(R.string.chat_action_stop),
-                        icon = Icons.Outlined.StopCircle,
-                        onClick = onStop,
-                    )
-                } else {
-                    DawnActionButton(
-                        text = stringResource(R.string.chat_action_send),
-                        icon = Icons.AutoMirrored.Outlined.Send,
-                        onClick = onSend,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ChatMessageCard(item: ChatMessageItem) {
-    var reasoningExpanded by remember(item.id) { mutableStateOf(false) }
-
-    Surface(
-        color = if (item.isUser) DawnPalette.accentSoft() else DawnPalette.cardBg(),
-        shape = RoundedCornerShape(DawnCorners.card),
-        border = BorderStroke(
-            0.75.dp,
-            if (item.isUser) DawnPalette.accent().copy(alpha = 0.25f) else DawnPalette.hairline(),
-        ),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = stringResource(if (item.isUser) R.string.chat_role_user else R.string.chat_role_assistant),
-                    style = DawnTextStyles.fieldLabel,
-                    color = if (item.isUser) DawnPalette.accent() else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (item.isStreaming) {
-                    Text(
-                        text = stringResource(R.string.chat_streaming_badge),
-                        style = DawnTextStyles.fieldLabel,
+                        text = stringResource(
+                            if (expanded) R.string.chat_bubble_collapse else R.string.chat_bubble_expand,
+                        ),
+                        style = DawnTextStyles.compactLabel,
                         color = DawnPalette.accent(),
                     )
+                    Icon(
+                        imageVector = if (expanded) {
+                            Icons.Outlined.KeyboardArrowUp
+                        } else {
+                            Icons.Outlined.KeyboardArrowDown
+                        },
+                        contentDescription = null,
+                        tint = DawnPalette.accent(),
+                        modifier = Modifier.size(14.dp),
+                    )
                 }
-            }
-
-            if (!item.reasoning.isNullOrBlank()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(DawnCorners.control))
-                        .background(DawnPalette.trackBg())
-                        .border(0.75.dp, DawnPalette.hairline(), RoundedCornerShape(DawnCorners.control))
-                        .clickable(role = Role.Button) { reasoningExpanded = !reasoningExpanded }
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Psychology,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(15.dp),
-                            )
-                            Text(
-                                text = stringResource(R.string.chat_reasoning_title),
-                                style = DawnTextStyles.compactLabel,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Icon(
-                            imageVector = if (reasoningExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                            contentDescription = stringResource(
-                                if (reasoningExpanded) R.string.chat_reasoning_collapse else R.string.chat_reasoning_expand,
-                            ),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                    AnimatedVisibility(
-                        visible = reasoningExpanded,
-                        enter = expandVertically(tween(DawnMotion.BANNER_ENTER_MS)) + fadeIn(),
-                        exit = shrinkVertically(tween(DawnMotion.BANNER_EXIT_MS)) + fadeOut(),
-                    ) {
-                        Text(
-                            text = item.reasoning,
-                            style = DawnTextStyles.mono,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 6.dp),
-                        )
-                    }
-                }
-            }
-
-            if (item.content.isNotBlank()) {
-                Text(
-                    text = item.content,
-                    style = DawnTextStyles.body,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-
-            item.toolCalls.forEach { call ->
-                ToolLoopCard(call = call)
             }
         }
     }
 }
 
 @Composable
-private fun ToolLoopCard(call: ToolLoopCardModel) {
-    val stateLabel = when (call.state) {
-        ToolLoopState.Requested -> stringResource(R.string.chat_tool_state_requested)
-        ToolLoopState.Dispatching -> stringResource(R.string.chat_tool_state_dispatching)
-        ToolLoopState.Succeeded -> stringResource(R.string.chat_tool_state_succeeded)
-        ToolLoopState.Failed -> stringResource(R.string.chat_tool_state_failed)
-        ToolLoopState.TimedOut -> stringResource(R.string.chat_tool_state_timed_out)
-        ToolLoopState.Cancelled -> stringResource(R.string.chat_tool_state_cancelled)
+private fun AssistantMessageBlock(item: ChatMessageItem) {
+    var reasoningExpanded by remember(item.id) { mutableStateOf(false) }
+    var processExpanded by remember(item.id) { mutableStateOf(item.isStreaming) }
+
+    val hasActiveTool = item.toolCalls.any {
+        it.state == ToolLoopState.Dispatching || it.state == ToolLoopState.Requested
     }
-    val stateColor = when (call.state) {
-        ToolLoopState.Succeeded -> DawnPalette.success()
-        ToolLoopState.Failed, ToolLoopState.TimedOut -> DawnPalette.errorFg()
-        ToolLoopState.Cancelled -> MaterialTheme.colorScheme.onSurfaceVariant
-        ToolLoopState.Requested, ToolLoopState.Dispatching -> DawnPalette.accent()
+    val hasFailedTool = item.toolCalls.any {
+        it.state == ToolLoopState.Failed || it.state == ToolLoopState.TimedOut
     }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(DawnCorners.control))
-            .background(DawnPalette.fieldBg())
-            .border(0.75.dp, DawnPalette.hairline(), RoundedCornerShape(DawnCorners.control))
-            .padding(horizontal = 10.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+
+    LaunchedEffect(item.isStreaming, hasActiveTool, hasFailedTool) {
+        if (item.isStreaming || hasActiveTool || hasFailedTool) {
+            processExpanded = true
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(DawnSpacing.sm),
     ) {
-        Icon(
-            imageVector = Icons.Outlined.Build,
-            contentDescription = null,
-            tint = stateColor,
-            modifier = Modifier.size(15.dp),
-        )
-        Column(modifier = Modifier.weight(1f)) {
+        if (!item.reasoning.isNullOrBlank()) {
+            DawnProcessToggleRow(
+                label = stringResource(R.string.chat_reasoning_title),
+                expanded = reasoningExpanded,
+                onToggle = { reasoningExpanded = !reasoningExpanded },
+                leadingIcon = Icons.Outlined.Psychology,
+                isActive = item.isStreaming,
+            ) {
+                Text(
+                    text = item.reasoning,
+                    style = DawnTextStyles.captionText.copy(fontSize = 13.sp, lineHeight = 20.sp),
+                    color = DawnPalette.textSecondary(),
+                    modifier = Modifier.padding(start = 21.dp, end = 4.dp),
+                )
+            }
+        }
+
+        if (item.content.isNotBlank()) {
             Text(
-                text = call.toolName,
-                style = DawnTextStyles.mono,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = call.summary,
-                style = DawnTextStyles.caption,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                text = item.content,
+                style = DawnTextStyles.bodyText,
+                color = DawnPalette.textPrimary(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp),
             )
         }
-        Text(
-            text = if (call.durationMs != null) "$stateLabel · ${call.durationMs}ms" else stateLabel,
-            style = DawnTextStyles.fieldLabel,
-            color = stateColor,
-            maxLines = 1,
-        )
+
+        if (item.toolCalls.isNotEmpty()) {
+            val checklistItems = item.toolCalls.map { call ->
+                val stateLabel = when (call.state) {
+                    ToolLoopState.Requested -> stringResource(R.string.chat_tool_state_requested)
+                    ToolLoopState.Dispatching -> stringResource(R.string.chat_tool_state_dispatching)
+                    ToolLoopState.Succeeded -> stringResource(R.string.chat_tool_state_succeeded)
+                    ToolLoopState.Failed -> stringResource(R.string.chat_tool_state_failed)
+                    ToolLoopState.TimedOut -> stringResource(R.string.chat_tool_state_timed_out)
+                    ToolLoopState.Cancelled -> stringResource(R.string.chat_tool_state_cancelled)
+                }
+                val detail = call.durationMs?.let { "${it}ms" } ?: if (call.state == ToolLoopState.Succeeded) null else stateLabel
+                DawnToolChecklistItem(
+                    id = call.callId,
+                    label = call.summary.ifBlank { call.toolName },
+                    status = when (call.state) {
+                        ToolLoopState.Succeeded -> DawnChecklistStatus.Completed
+                        ToolLoopState.Dispatching -> DawnChecklistStatus.Running
+                        ToolLoopState.Requested -> DawnChecklistStatus.Pending
+                        ToolLoopState.Failed, ToolLoopState.TimedOut -> DawnChecklistStatus.Failed
+                        ToolLoopState.Cancelled -> DawnChecklistStatus.Pending
+                    },
+                    detail = detail,
+                )
+            }
+
+            if (item.isStreaming || hasActiveTool) {
+                DawnProcessToggleRow(
+                    label = stringResource(R.string.chat_process_active),
+                    expanded = processExpanded,
+                    onToggle = { processExpanded = !processExpanded },
+                    leadingIcon = Icons.Outlined.Hub,
+                    isActive = true,
+                ) {
+                    DawnToolChecklistCard(items = checklistItems)
+                }
+            } else {
+                DawnProcessToggleRow(
+                    label = stringResource(R.string.chat_process_count, item.toolCalls.size),
+                    expanded = processExpanded,
+                    onToggle = { processExpanded = !processExpanded },
+                    leadingIcon = Icons.Outlined.Hub,
+                    isActive = false,
+                ) {
+                    DawnToolChecklistCard(items = checklistItems)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttachmentChipRow(
+    files: List<String>,
+    onRemove: (String) -> Unit,
+) {
+    val removeDesc = stringResource(R.string.chat_action_remove_attachment)
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(DawnSpacing.xs),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        items(files, key = { it }) { file ->
+            Surface(
+                shape = RoundedCornerShape(DawnCorners.chip),
+                color = DawnPalette.bgSurfaceSubtle(),
+                tonalElevation = 0.dp,
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Description,
+                        contentDescription = null,
+                        tint = DawnPalette.textSecondary(),
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = file,
+                        style = DawnTextStyles.captionText,
+                        color = DawnPalette.textPrimary(),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(RoundedCornerShape(DawnCorners.pill))
+                            .clickable(role = Role.Button) { onRemove(file) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = removeDesc,
+                            tint = DawnPalette.textMuted(),
+                            modifier = Modifier.size(12.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ComposerExtensionSheet(
+    modelLabel: String,
+    compactionEnabled: Boolean,
+    onToggleCompaction: (Boolean) -> Unit,
+    onPickCamera: () -> Unit,
+    onPickPhoto: () -> Unit,
+    onPickFile: () -> Unit,
+    onOpenModelPicker: () -> Unit,
+    onOpenKeyPool: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    DawnBottomSheet(
+        onDismissRequest = onDismiss,
+        showCloseButton = false,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp, bottom = DawnSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(DawnSpacing.sm),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = DawnSpacing.screenH, vertical = DawnSpacing.xs),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                DawnAttachmentTile(
+                    icon = Icons.Outlined.PhotoCamera,
+                    label = stringResource(R.string.chat_attach_camera),
+                    onClick = onPickCamera,
+                    modifier = Modifier.weight(1f),
+                )
+                DawnAttachmentTile(
+                    icon = Icons.Outlined.Image,
+                    label = stringResource(R.string.chat_attach_photo),
+                    onClick = onPickPhoto,
+                    modifier = Modifier.weight(1f),
+                )
+                DawnAttachmentTile(
+                    icon = Icons.Outlined.AttachFile,
+                    label = stringResource(R.string.chat_attach_file),
+                    onClick = onPickFile,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(DawnSpacing.xs))
+
+            DawnListRow(
+                title = stringResource(R.string.chat_sheet_select_model),
+                leading = {
+                    Icon(
+                        imageVector = Icons.Outlined.Tune,
+                        contentDescription = null,
+                        tint = DawnPalette.textPrimary(),
+                        modifier = Modifier.size(20.dp),
+                    )
+                },
+                trailing = {
+                    Text(
+                        text = modelLabel,
+                        style = DawnTextStyles.captionText,
+                        color = DawnPalette.textMuted(),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                },
+                showChevron = true,
+                onClick = onOpenModelPicker,
+            )
+
+            DawnListRow(
+                title = stringResource(R.string.chat_sheet_models_keys),
+                subtitle = stringResource(R.string.chat_sheet_models_keys_desc),
+                leading = {
+                    Icon(
+                        imageVector = Icons.Outlined.Key,
+                        contentDescription = null,
+                        tint = DawnPalette.textPrimary(),
+                        modifier = Modifier.size(20.dp),
+                    )
+                },
+                showChevron = true,
+                onClick = onOpenKeyPool,
+            )
+
+            DawnSwitchRow(
+                title = stringResource(R.string.chat_sheet_compaction_title),
+                subtitle = stringResource(R.string.chat_sheet_compaction_desc),
+                checked = compactionEnabled,
+                onCheckedChange = onToggleCompaction,
+                leadingIcon = Icons.Outlined.Layers,
+                modifier = Modifier.padding(horizontal = DawnSpacing.lg, vertical = 6.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ModelPickerSheet(
+    autoRoute: Boolean,
+    activeChannel: String,
+    activeModel: String,
+    models: List<ModelOption>,
+    onSelectAuto: () -> Unit,
+    onSelectModel: (ModelOption) -> Unit,
+    onOpenKeyPool: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    DawnBottomSheet(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.chat_model_picker_title),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = DawnSpacing.screenH, vertical = DawnSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(DawnSpacing.md),
+        ) {
+            DawnSectionGroup(
+                header = stringResource(R.string.chat_model_section_routing),
+            ) {
+                DawnListRow(
+                    title = stringResource(R.string.chat_model_auto),
+                    subtitle = stringResource(R.string.chat_model_auto_desc),
+                    leading = {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = if (autoRoute) DawnPalette.accent() else DawnPalette.textSecondary(),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    },
+                    trailing = if (autoRoute) {
+                        {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = null,
+                                tint = DawnPalette.accent(),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    onClick = onSelectAuto,
+                )
+            }
+
+            if (models.isNotEmpty()) {
+                DawnSectionGroup(
+                    header = stringResource(R.string.chat_model_section_available),
+                ) {
+                    models.forEachIndexed { idx, option ->
+                        val isSelected = !autoRoute &&
+                            option.channel == activeChannel &&
+                            option.modelId == activeModel
+                        DawnListRow(
+                            title = option.displayName,
+                            subtitle = option.channel,
+                            trailing = if (isSelected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Check,
+                                        contentDescription = null,
+                                        tint = DawnPalette.accent(),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            showDivider = idx < models.lastIndex,
+                            onClick = { onSelectModel(option) },
+                        )
+                    }
+                }
+            }
+
+            DawnSectionGroup {
+                DawnListRow(
+                    title = stringResource(R.string.chat_model_manage_keys),
+                    leading = {
+                        Icon(
+                            imageVector = Icons.Outlined.Key,
+                            contentDescription = null,
+                            tint = DawnPalette.textPrimary(),
+                            modifier = Modifier.size(19.dp),
+                        )
+                    },
+                    showChevron = true,
+                    onClick = onOpenKeyPool,
+                )
+            }
+            Spacer(modifier = Modifier.height(DawnSpacing.xs))
+        }
     }
 }
