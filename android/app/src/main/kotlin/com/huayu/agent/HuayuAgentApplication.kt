@@ -155,7 +155,12 @@ class HuayuAgentApplication : Application(), DebugApiHost {
 
                 val tmpFile = File(targetDir, "$relPath.seed.tmp")
                 val digest = MessageDigest.getInstance("SHA-256")
-                assets.open("$BUNDLED_HYRUNTIME_ASSET_DIR/$relPath").use { input ->
+                val assetStream = runCatching {
+                    assets.open("$BUNDLED_HYRUNTIME_ASSET_DIR/$relPath.bin")
+                }.getOrElse {
+                    assets.open("$BUNDLED_HYRUNTIME_ASSET_DIR/$relPath")
+                }
+                assetStream.use { input ->
                     tmpFile.outputStream().use { output ->
                         val buf = ByteArray(16 * 1024)
                         while (true) {
