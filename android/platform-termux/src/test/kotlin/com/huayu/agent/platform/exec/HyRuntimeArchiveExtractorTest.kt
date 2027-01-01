@@ -49,7 +49,9 @@ class HyRuntimeArchiveExtractorTest {
 
     @Test fun bundledAlpineRebasesGuestLinksInsideRoot() {
         val filename = "hyruntime-0.1.0-arm64-v8a.tar.gz"
-        File("../app/src/main/assets/hyruntime", filename).copyTo(File(dir, filename))
+        val assetDir = File("../app/src/main/assets/hyruntime")
+        val asset = File(assetDir, "$filename.bin").takeIf { it.isFile } ?: File(assetDir, filename)
+        asset.copyTo(File(dir, filename))
         val metadata = HyRuntimeInstalledMetadata(
             "0.1.0", "arm64-v8a", filename, 3839842, 8172941,
             "18c0887ef3f8fd418924584d2a38b2ce88b76f2463ba8aab3ef16f89406b217c", 1L, "bundled-apk",
