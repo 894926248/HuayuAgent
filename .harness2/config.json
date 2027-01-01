@@ -1,0 +1,24 @@
+{
+  "schema_version": 2,
+  "project_name": "HuayuAgent",
+  "project_slug": "huayu-agent",
+  "architecture": "Harness2",
+  "h0_red_zone": {
+    "max_bytes": 5120,
+    "files": [
+      "AGENTS.md",
+      "REVIEW.md"
+    ]
+  },
+  "loop2_green_zone": {
+    "enabled": true,
+    "experience_json": "references/experience-library.json",
+    "experience_md": "references/EXPERIENCE.md",
+    "max_injected_lessons": 5,
+    "precheck_unwired_exports": true
+  },
+  "worktree": {
+    "junctions": [],
+    "backfill_children": []
+  }
+}
