@@ -15,6 +15,7 @@ import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
 
 /**
  * Signed/pinned manifest describing a downloadable `HyRuntime` microVM image.
@@ -396,8 +397,9 @@ class HttpUrlConnectionTransport : HyRuntimeHttpTransport {
  * - Multi-mirror fallback (`official`, `ChinaMirror`, `custom`) enforcing HTTPS for non-loopback hosts
  * - Manual redirect validation preventing HTTPS -> plain HTTP downgrade
  * - Cooperative cancellation and streaming progress callbacks
- * - Atomic `.part` -> final rename
- * - Mandatory streaming SHA-256 verification (immediately deletes corrupt `.part` on mismatch)
+ * - Per-target serialization with unique private staging temp files (prevents TOCTOU races)
+ * - Atomic staged temp -> final rename
+ * - Mandatory streaming SHA-256 verification (immediately deletes staging/corrupt `.part` on mismatch)
  * - Lightweight non-secret JSON metadata persistence under [installDir]
  */
 class HyRuntimeInstaller(
@@ -462,115 +464,165 @@ class HyRuntimeInstaller(
             )
         }
 
-        val partFile = File(targetFile.parentFile, "${targetFile.name}$PART_SUFFIX")
-        targetFile.parentFile?.mkdirs()
-
-        // Fast path: existing complete .part file passes SHA-256 without hitting network.
-        if (partFile.isFile) {
-            when (val plan = computeResumePlan(partFile.length(), manifest.compressedSizeBytes)) {
-                is HyRuntimeResumePlan.VerifyExisting -> {
-                    val actual = runCatching { computeSha256Hex(partFile) }.getOrNull()
-                    if (actual != null && constantTimeHexEquals(actual, manifest.normalizedSha256)) {
-                        progressListener?.onProgress(
-                            HyRuntimeProgress(
-                                downloadedBytes = manifest.compressedSizeBytes,
-                                totalBytes = manifest.compressedSizeBytes,
-                                mirrorId = "local-cache",
-                                resumedFromBytes = manifest.compressedSizeBytes,
-                            ),
-                        )
-                        return commitVerifiedFile(
-                            partFile = partFile,
-                            targetFile = targetFile,
-                            manifest = manifest,
-                            mirrorId = "local-cache",
-                            resumed = true,
-                        )
-                    } else {
-                        partFile.delete()
-                    }
-                }
-                is HyRuntimeResumePlan.RestartOversized -> {
-                    partFile.delete()
-                }
-                is HyRuntimeResumePlan.StartFresh,
-                is HyRuntimeResumePlan.Resume,
-                -> Unit
-            }
-        }
-
-        val attempts = ArrayList<HyRuntimeMirrorAttempt>(resolvedMirrors.size)
-        var lastHashMismatch: HyRuntimeInstallResult.HashMismatch? = null
-        var lastFailureDetail = "All mirrors failed"
-
-        for (candidate in resolvedMirrors) {
+        return withLock(
+            key = targetFile.canonicalPath,
+            onInterrupted = { HyRuntimeInstallResult.Cancelled(partialBytes = 0L) },
+        ) {
             if (cancelToken.isCancelled()) {
-                return HyRuntimeInstallResult.Cancelled(
-                    partialBytes = if (partFile.isFile) partFile.length() else 0L,
-                )
+                return@withLock HyRuntimeInstallResult.Cancelled(partialBytes = 0L)
             }
 
-            val attemptResult = downloadFromMirror(
-                candidate = candidate,
-                manifest = manifest,
-                partFile = partFile,
-                cancelToken = cancelToken,
-                progressListener = progressListener,
-            )
+            val parentDir = targetFile.parentFile ?: ensureInstallDir()
+            if (!parentDir.exists()) {
+                parentDir.mkdirs()
+            }
+            val partFile = File(parentDir, "${targetFile.name}$PART_SUFFIX")
 
-            when (attemptResult) {
-                is MirrorDownloadOutcome.Downloaded -> {
-                    val actualSha256 = try {
-                        computeSha256Hex(partFile)
-                    } catch (exc: IOException) {
-                        partFile.delete()
-                        attempts.add(HyRuntimeMirrorAttempt(candidate.mirror.id, "HASH_READ_ERROR"))
-                        lastFailureDetail = exc.message ?: "Failed reading downloaded file"
-                        continue
+            // Fast path: move existing complete .part file into a private immutable staging file
+            // and verify SHA-256 before committing to targetFile.
+            if (partFile.isFile) {
+                when (computeResumePlan(partFile.length(), manifest.compressedSizeBytes)) {
+                    is HyRuntimeResumePlan.VerifyExisting -> {
+                        var stagingFile: File? = null
+                        var committed = false
+                        try {
+                            stagingFile = createPrivateTempFile(parentDir, "${targetFile.name}.stage.")
+                            atomicMove(partFile, stagingFile)
+                            val actual = computeSha256Hex(stagingFile)
+                            if (constantTimeHexEquals(actual, manifest.normalizedSha256)) {
+                                progressListener?.onProgress(
+                                    HyRuntimeProgress(
+                                        downloadedBytes = manifest.compressedSizeBytes,
+                                        totalBytes = manifest.compressedSizeBytes,
+                                        mirrorId = "local-cache",
+                                        resumedFromBytes = manifest.compressedSizeBytes,
+                                    ),
+                                )
+                                committed = true
+                                return@withLock commitVerifiedFile(
+                                    stagingFile = stagingFile,
+                                    partFile = partFile,
+                                    targetFile = targetFile,
+                                    manifest = manifest,
+                                    mirrorId = "local-cache",
+                                    resumed = true,
+                                )
+                            }
+                        } catch (_: IOException) {
+                            runCatching { Files.deleteIfExists(partFile.toPath()) }
+                        } finally {
+                            if (!committed) {
+                                stagingFile?.let { runCatching { Files.deleteIfExists(it.toPath()) } }
+                            }
+                        }
                     }
-
-                    if (!constantTimeHexEquals(actualSha256, manifest.normalizedSha256)) {
-                        // Mandatory rule: delete corrupt file immediately on SHA-256 mismatch.
-                        partFile.delete()
-                        val mismatch = HyRuntimeInstallResult.HashMismatch(
-                            expectedSha256 = manifest.normalizedSha256,
-                            actualSha256 = actualSha256,
-                            mirrorId = candidate.mirror.id,
-                        )
-                        lastHashMismatch = mismatch
-                        attempts.add(HyRuntimeMirrorAttempt(candidate.mirror.id, "HASH_MISMATCH"))
-                        lastFailureDetail = "SHA-256 mismatch from ${candidate.mirror.id}"
-                        continue
+                    is HyRuntimeResumePlan.RestartOversized -> {
+                        runCatching { Files.deleteIfExists(partFile.toPath()) }
                     }
+                    is HyRuntimeResumePlan.StartFresh,
+                    is HyRuntimeResumePlan.Resume,
+                    -> Unit
+                }
+            }
 
-                    return commitVerifiedFile(
-                        partFile = partFile,
-                        targetFile = targetFile,
-                        manifest = manifest,
-                        mirrorId = candidate.mirror.id,
-                        resumed = attemptResult.resumedFromBytes > 0L,
+            val attempts = ArrayList<HyRuntimeMirrorAttempt>(resolvedMirrors.size)
+            var lastHashMismatch: HyRuntimeInstallResult.HashMismatch? = null
+            var lastFailureDetail = "All mirrors failed"
+
+            for (candidate in resolvedMirrors) {
+                if (cancelToken.isCancelled()) {
+                    return@withLock HyRuntimeInstallResult.Cancelled(partialBytes = 0L)
+                }
+
+                val stagingFile = try {
+                    createPrivateTempFile(parentDir, "${targetFile.name}.stage.")
+                } catch (exc: IOException) {
+                    return@withLock HyRuntimeInstallResult.Failed(
+                        reasonCode = "HYRUNTIME_STAGING_ERROR",
+                        detail = exc.message ?: "Unable to create private staging file",
+                        attempts = attempts,
                     )
                 }
 
-                is MirrorDownloadOutcome.Cancelled -> {
-                    return HyRuntimeInstallResult.Cancelled(partialBytes = attemptResult.partialBytes)
-                }
+                var committed = false
+                try {
+                    seedStagingFromPartFile(
+                        partFile = partFile,
+                        stagingFile = stagingFile,
+                        expectedSizeBytes = manifest.compressedSizeBytes,
+                    )
 
-                is MirrorDownloadOutcome.Failed -> {
-                    attempts.add(HyRuntimeMirrorAttempt(candidate.mirror.id, attemptResult.code))
-                    lastFailureDetail = attemptResult.detail
+                    val attemptResult = downloadFromMirror(
+                        candidate = candidate,
+                        manifest = manifest,
+                        stagingFile = stagingFile,
+                        partFile = partFile,
+                        cancelToken = cancelToken,
+                        progressListener = progressListener,
+                    )
+
+                    when (attemptResult) {
+                        is MirrorDownloadOutcome.Downloaded -> {
+                            val actualSha256 = try {
+                                computeSha256Hex(stagingFile)
+                            } catch (exc: IOException) {
+                                attempts.add(HyRuntimeMirrorAttempt(candidate.mirror.id, "HASH_READ_ERROR"))
+                                lastFailureDetail = exc.message ?: "Failed reading downloaded file"
+                                continue
+                            }
+
+                            if (!constantTimeHexEquals(actualSha256, manifest.normalizedSha256)) {
+                                // Mandatory rule: delete corrupt staging and checkpoint files immediately.
+                                runCatching { Files.deleteIfExists(partFile.toPath()) }
+                                val mismatch = HyRuntimeInstallResult.HashMismatch(
+                                    expectedSha256 = manifest.normalizedSha256,
+                                    actualSha256 = actualSha256,
+                                    mirrorId = candidate.mirror.id,
+                                )
+                                lastHashMismatch = mismatch
+                                attempts.add(HyRuntimeMirrorAttempt(candidate.mirror.id, "HASH_MISMATCH"))
+                                lastFailureDetail = "SHA-256 mismatch from ${candidate.mirror.id}"
+                                continue
+                            }
+
+                            committed = true
+                            return@withLock commitVerifiedFile(
+                                stagingFile = stagingFile,
+                                partFile = partFile,
+                                targetFile = targetFile,
+                                manifest = manifest,
+                                mirrorId = candidate.mirror.id,
+                                resumed = attemptResult.resumedFromBytes > 0L,
+                            )
+                        }
+
+                        is MirrorDownloadOutcome.Cancelled -> {
+                            return@withLock HyRuntimeInstallResult.Cancelled(
+                                partialBytes = attemptResult.partialBytes,
+                            )
+                        }
+
+                        is MirrorDownloadOutcome.Failed -> {
+                            attempts.add(HyRuntimeMirrorAttempt(candidate.mirror.id, attemptResult.code))
+                            lastFailureDetail = attemptResult.detail
+                        }
+                    }
+                } finally {
+                    if (!committed) {
+                        runCatching { Files.deleteIfExists(stagingFile.toPath()) }
+                    }
                 }
             }
-        }
 
-        if (lastHashMismatch != null) {
-            return lastHashMismatch
+            if (lastHashMismatch != null) {
+                return@withLock lastHashMismatch
+            }
+            HyRuntimeInstallResult.Failed(
+                reasonCode = "HYRUNTIME_ALL_MIRRORS_FAILED",
+                detail = lastFailureDetail,
+                attempts = attempts,
+            )
         }
-        return HyRuntimeInstallResult.Failed(
-            reasonCode = "HYRUNTIME_ALL_MIRRORS_FAILED",
-            detail = lastFailureDetail,
-            attempts = attempts,
-        )
     }
 
     /**
@@ -610,15 +662,44 @@ class HyRuntimeInstaller(
         return constantTimeHexEquals(actual, manifest.normalizedSha256)
     }
 
+    private fun seedStagingFromPartFile(
+        partFile: File,
+        stagingFile: File,
+        expectedSizeBytes: Long,
+    ) {
+        if (!partFile.isFile) return
+        when (computeResumePlan(partFile.length(), expectedSizeBytes)) {
+            is HyRuntimeResumePlan.Resume -> {
+                try {
+                    Files.copy(
+                        partFile.toPath(),
+                        stagingFile.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                    )
+                } catch (_: IOException) {
+                    runCatching { Files.deleteIfExists(partFile.toPath()) }
+                    runCatching { Files.write(stagingFile.toPath(), ByteArray(0)) }
+                }
+            }
+            is HyRuntimeResumePlan.RestartOversized -> {
+                runCatching { Files.deleteIfExists(partFile.toPath()) }
+            }
+            is HyRuntimeResumePlan.VerifyExisting,
+            is HyRuntimeResumePlan.StartFresh,
+            -> Unit
+        }
+    }
+
     private fun downloadFromMirror(
         candidate: HyRuntimeResolvedMirror,
         manifest: HyRuntimeManifest,
+        stagingFile: File,
         partFile: File,
         cancelToken: HyRuntimeCancelToken,
         progressListener: HyRuntimeProgressListener?,
     ): MirrorDownloadOutcome {
         val initialPlan = computeResumePlan(
-            partFileBytes = if (partFile.isFile) partFile.length() else 0L,
+            partFileBytes = if (stagingFile.isFile) stagingFile.length() else 0L,
             expectedSizeBytes = manifest.compressedSizeBytes,
         )
         var resumeOffset = when (initialPlan) {
@@ -628,7 +709,8 @@ class HyRuntimeInstaller(
                 resumedFromBytes = manifest.compressedSizeBytes,
             )
             is HyRuntimeResumePlan.RestartOversized -> {
-                partFile.delete()
+                runCatching { Files.deleteIfExists(partFile.toPath()) }
+                runCatching { Files.write(stagingFile.toPath(), ByteArray(0)) }
                 0L
             }
         }
@@ -639,7 +721,7 @@ class HyRuntimeInstaller(
 
         while (true) {
             if (cancelToken.isCancelled()) {
-                return MirrorDownloadOutcome.Cancelled(if (partFile.isFile) partFile.length() else 0L)
+                return MirrorDownloadOutcome.Cancelled(if (stagingFile.isFile) stagingFile.length() else 0L)
             }
 
             val response = try {
@@ -676,12 +758,13 @@ class HyRuntimeInstaller(
                 }
 
                 if (resp.statusCode == HTTP_RANGE_NOT_SATISFIABLE) {
-                    if (partFile.isFile && partFile.length() == manifest.compressedSizeBytes) {
+                    if (stagingFile.isFile && stagingFile.length() == manifest.compressedSizeBytes) {
                         return MirrorDownloadOutcome.Downloaded(resumedFromBytes = manifest.compressedSizeBytes)
                     }
                     if (!retriedAfter416) {
                         retriedAfter416 = true
-                        partFile.delete()
+                        runCatching { Files.deleteIfExists(partFile.toPath()) }
+                        runCatching { Files.write(stagingFile.toPath(), ByteArray(0)) }
                         resumeOffset = 0L
                         return@use
                     }
@@ -697,7 +780,7 @@ class HyRuntimeInstaller(
                         }
                         val rangeStart = parseContentRangeStart(resp.contentRange)
                         if (rangeStart != null && rangeStart != resumeOffset) {
-                            partFile.delete()
+                            runCatching { Files.deleteIfExists(partFile.toPath()) }
                             return MirrorDownloadOutcome.Failed(
                                 "CONTENT_RANGE_MISMATCH",
                                 "Expected offset $resumeOffset, got $rangeStart",
@@ -708,7 +791,7 @@ class HyRuntimeInstaller(
                     }
 
                     HTTP_OK -> {
-                        // Server ignored Range header: overwrite from byte 0 to prevent duplicate bytes.
+                        // Server ignored Range header: overwrite private staging file from byte 0.
                         append = false
                         startingBytes = 0L
                     }
@@ -727,6 +810,7 @@ class HyRuntimeInstaller(
 
                 val streamOutcome = streamToFile(
                     input = body,
+                    stagingFile = stagingFile,
                     partFile = partFile,
                     append = append,
                     startingBytes = startingBytes,
@@ -742,6 +826,7 @@ class HyRuntimeInstaller(
 
     private fun streamToFile(
         input: InputStream,
+        stagingFile: File,
         partFile: File,
         append: Boolean,
         startingBytes: Long,
@@ -754,7 +839,7 @@ class HyRuntimeInstaller(
         var totalBytes = startingBytes
         var sizeExceeded = false
         try {
-            FileOutputStream(partFile, append).use { out ->
+            FileOutputStream(stagingFile, append).use { out ->
                 while (true) {
                     if (cancelToken.isCancelled()) {
                         out.flush()
@@ -787,7 +872,8 @@ class HyRuntimeInstaller(
         }
 
         if (sizeExceeded) {
-            partFile.delete()
+            runCatching { Files.deleteIfExists(partFile.toPath()) }
+            runCatching { Files.deleteIfExists(stagingFile.toPath()) }
             return MirrorDownloadOutcome.Failed(
                 "SIZE_EXCEEDED",
                 "Stream exceeded manifest size ($expectedSizeBytes bytes)",
@@ -804,6 +890,7 @@ class HyRuntimeInstaller(
     }
 
     private fun commitVerifiedFile(
+        stagingFile: File,
         partFile: File,
         targetFile: File,
         manifest: HyRuntimeManifest,
@@ -811,14 +898,16 @@ class HyRuntimeInstaller(
         resumed: Boolean,
     ): HyRuntimeInstallResult {
         try {
-            atomicMove(partFile, targetFile)
+            atomicMove(stagingFile, targetFile)
         } catch (exc: IOException) {
+            runCatching { Files.deleteIfExists(stagingFile.toPath()) }
             return HyRuntimeInstallResult.Failed(
                 reasonCode = "HYRUNTIME_COMMIT_FAILED",
                 detail = exc.message ?: "Atomic rename failed",
                 attempts = listOf(HyRuntimeMirrorAttempt(mirrorId, "COMMIT_FAILED")),
             )
         }
+        runCatching { Files.deleteIfExists(partFile.toPath()) }
 
         val metadata = HyRuntimeInstalledMetadata(
             version = manifest.version,
@@ -850,15 +939,28 @@ class HyRuntimeInstaller(
 
     private fun persistMetadata(metadata: HyRuntimeInstalledMetadata) {
         val target = metadataFile()
-        val tmp = File(target.parentFile, "${target.name}.tmp")
-        val json = encodeMetadataJson(metadata).toByteArray(Charsets.UTF_8)
-        target.parentFile?.mkdirs()
-        FileOutputStream(tmp, false).use { out ->
-            out.write(json)
-            out.flush()
-            runCatching { out.fd.sync() }
+        val parentDir = target.parentFile ?: ensureInstallDir()
+        withLock(
+            key = target.canonicalPath,
+            onInterrupted = { throw IOException("Interrupted while acquiring metadata lock") },
+        ) {
+            val tmp = createPrivateTempFile(parentDir, "${target.name}.", ".tmp")
+            val json = encodeMetadataJson(metadata).toByteArray(Charsets.UTF_8)
+            var committed = false
+            try {
+                FileOutputStream(tmp, false).use { out ->
+                    out.write(json)
+                    out.flush()
+                    runCatching { out.fd.sync() }
+                }
+                atomicMove(tmp, target)
+                committed = true
+            } finally {
+                if (!committed) {
+                    runCatching { Files.deleteIfExists(tmp.toPath()) }
+                }
+            }
         }
-        atomicMove(tmp, target)
     }
 
     private fun metadataFile(): File = File(ensureInstallDir(), METADATA_FILE_NAME)
@@ -889,6 +991,57 @@ class HyRuntimeInstaller(
         private const val HTTP_RANGE_NOT_SATISFIABLE: Int = 416
         private val REDIRECT_CODES: Set<Int> = setOf(301, 302, 303, 307, 308)
         private val CONTENT_RANGE_REGEX = Regex("^bytes\\s+(\\d+)-(\\d+)/(\\d+|\\*)$", RegexOption.IGNORE_CASE)
+        private val pathLocks: MutableMap<String, RefCountedLock> = HashMap()
+
+        private class RefCountedLock(
+            val lock: ReentrantLock = ReentrantLock(),
+            var refs: Int = 0,
+        )
+
+        private inline fun <T> withLock(
+            key: String,
+            onInterrupted: () -> T,
+            block: () -> T,
+        ): T {
+            val holder = synchronized(pathLocks) {
+                val entry = pathLocks.getOrPut(key) { RefCountedLock() }
+                entry.refs++
+                entry
+            }
+            val locked = try {
+                holder.lock.lockInterruptibly()
+                true
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                false
+            }
+            if (!locked) {
+                decrementLockRef(key, holder)
+                return onInterrupted()
+            }
+            return try {
+                block()
+            } finally {
+                holder.lock.unlock()
+                decrementLockRef(key, holder)
+            }
+        }
+
+        private fun decrementLockRef(key: String, holder: RefCountedLock) {
+            synchronized(pathLocks) {
+                holder.refs--
+                if (holder.refs == 0 && pathLocks[key] === holder) {
+                    pathLocks.remove(key)
+                }
+            }
+        }
+
+        private fun createPrivateTempFile(dir: File, prefix: String, suffix: String = ".tmp"): File {
+            if (!dir.exists()) {
+                dir.mkdirs()
+            }
+            return Files.createTempFile(dir.toPath(), prefix, suffix).toFile()
+        }
 
         /**
          * Pure function computing the resume action from existing `.part` file size.

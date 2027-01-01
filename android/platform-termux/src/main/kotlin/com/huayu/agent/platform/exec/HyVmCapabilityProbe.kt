@@ -1,6 +1,7 @@
 package com.huayu.agent.platform.exec
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.StatFs
 import java.io.File
@@ -20,6 +21,15 @@ enum class HyVmHypervisorKind {
 }
 
 /**
+ * Individual host probe error captured without conflating unreadable/failing checks with
+ * genuinely absent features or insufficient storage.
+ */
+data class HyVmProbeError(
+    val source: String,
+    val detail: String,
+)
+
+/**
  * Raw host probe snapshot consumed by [HyVmCapabilityProbe.classify].
  */
 data class HyVmProbeSnapshot(
@@ -31,6 +41,7 @@ data class HyVmProbeSnapshot(
     val availableStorageBytes: Long,
     val hasAvfSystemFeature: Boolean = hasVirtualizationFeature,
     val hasVirtualizationTerminalPackage: Boolean = false,
+    val probeErrors: List<HyVmProbeError> = emptyList(),
 )
 
 /**
@@ -103,6 +114,22 @@ sealed interface HyVmCapability {
         override val requiredStorageBytes: Long,
         val hypervisorHint: HyVmHypervisorKind,
     ) : HyVmCapability
+
+    /**
+     * Emitted when one or more probe queries threw or returned unreadable values, preventing
+     * a trustworthy classification as [Unsupported] or [InsufficientStorage].
+     */
+    data class ProbeUnknown(
+        override val systemPropertyValue: String,
+        override val hasVirtualizationFeature: Boolean,
+        override val sdkInt: Int,
+        override val hasKvmDevice: Boolean,
+        override val hasGunyahDevice: Boolean,
+        override val availableStorageBytes: Long,
+        override val requiredStorageBytes: Long,
+        val reasonCode: String = HyVmCapabilityProbe.REASON_PROBE_ERROR,
+        val probeErrors: List<HyVmProbeError> = emptyList(),
+    ) : HyVmCapability
 }
 
 /**
@@ -123,6 +150,15 @@ object HyVmCapabilityProbe {
     const val REASON_NOT_SUPPORTED: String = "HYVM_AVF_NOT_SUPPORTED"
     const val REASON_SDK_TOO_OLD: String = "HYVM_SDK_TOO_OLD"
     const val REASON_INSUFFICIENT_STORAGE: String = "HYVM_INSUFFICIENT_STORAGE"
+    const val REASON_PROBE_ERROR: String = "HYVM_PROBE_ERROR"
+
+    const val SOURCE_SYSTEM_PROPERTY: String = "system_property"
+    const val SOURCE_VIRTUALIZATION_FEATURE: String = "virtualization_feature"
+    const val SOURCE_AVF_SYSTEM_FEATURE: String = "avf_system_feature"
+    const val SOURCE_TERMINAL_PACKAGE: String = "virtualization_terminal_package"
+    const val SOURCE_DEVICE_KVM: String = "device_kvm"
+    const val SOURCE_DEVICE_GUNYAH: String = "device_gunyah"
+    const val SOURCE_STORAGE: String = "storage"
 
     /**
      * Pure JVM classifier converting a [HyVmProbeSnapshot] into a structured [HyVmCapability].
@@ -144,7 +180,23 @@ object HyVmCapabilityProbe {
             snapshot.hasKvmDevice ||
             snapshot.hasGunyahDevice
 
+        val storageErrors = snapshot.probeErrors.filter { it.source == SOURCE_STORAGE }
+        val signalErrors = snapshot.probeErrors.filter { it.source != SOURCE_STORAGE }
+
         if (!hasAnySignal) {
+            if (signalErrors.isNotEmpty()) {
+                return HyVmCapability.ProbeUnknown(
+                    systemPropertyValue = trimmedProp,
+                    hasVirtualizationFeature = effectiveAvfFeature,
+                    sdkInt = snapshot.sdkInt,
+                    hasKvmDevice = snapshot.hasKvmDevice,
+                    hasGunyahDevice = snapshot.hasGunyahDevice,
+                    availableStorageBytes = snapshot.availableStorageBytes,
+                    requiredStorageBytes = requiredStorageBytes,
+                    reasonCode = REASON_PROBE_ERROR,
+                    probeErrors = snapshot.probeErrors,
+                )
+            }
             return HyVmCapability.Unsupported(
                 systemPropertyValue = trimmedProp,
                 hasVirtualizationFeature = effectiveAvfFeature,
@@ -174,6 +226,28 @@ object HyVmCapabilityProbe {
             snapshot.hasGunyahDevice && !snapshot.hasKvmDevice -> HyVmHypervisorKind.Gunyah
             snapshot.hasKvmDevice -> HyVmHypervisorKind.Pkvm
             else -> HyVmHypervisorKind.AvfUnknown
+        }
+
+        if (snapshot.availableStorageBytes < 0L || storageErrors.isNotEmpty()) {
+            val effectiveErrors = if (storageErrors.isNotEmpty()) {
+                snapshot.probeErrors
+            } else {
+                snapshot.probeErrors + HyVmProbeError(
+                    source = SOURCE_STORAGE,
+                    detail = "Unreadable available storage bytes (${snapshot.availableStorageBytes})",
+                )
+            }
+            return HyVmCapability.ProbeUnknown(
+                systemPropertyValue = trimmedProp,
+                hasVirtualizationFeature = effectiveAvfFeature,
+                sdkInt = snapshot.sdkInt,
+                hasKvmDevice = snapshot.hasKvmDevice,
+                hasGunyahDevice = snapshot.hasGunyahDevice,
+                availableStorageBytes = snapshot.availableStorageBytes,
+                requiredStorageBytes = requiredStorageBytes,
+                reasonCode = REASON_PROBE_ERROR,
+                probeErrors = effectiveErrors,
+            )
         }
 
         if (snapshot.availableStorageBytes < requiredStorageBytes) {
@@ -235,27 +309,31 @@ object HyVmCapabilityProbe {
         hasAvfSystemFeature: (() -> Boolean)? = null,
         hasVirtualizationTerminalPackage: () -> Boolean = { false },
     ): HyVmCapability {
-        val propValue = runCatching { propertyReader(PROP_VIRTUALIZATION_SUPPORTED) }
-            .getOrDefault("")
-            .trim()
+        val probeErrors = ArrayList<HyVmProbeError>()
+
+        val propValue = runProbe(SOURCE_SYSTEM_PROPERTY, "", probeErrors) {
+            propertyReader(PROP_VIRTUALIZATION_SUPPORTED).trim()
+        }
         val hasFeature = if (sdkInt >= MIN_AVF_SDK_INT) {
-            runCatching { hasVirtualizationFeature() }.getOrDefault(false)
+            runProbe(SOURCE_VIRTUALIZATION_FEATURE, false, probeErrors, hasVirtualizationFeature)
         } else {
             false
         }
         val hasAvfFeature = if (sdkInt >= MIN_AVF_SDK_INT) {
-            hasAvfSystemFeature?.let { runCatching { it() }.getOrDefault(false) } ?: hasFeature
+            hasAvfSystemFeature?.let {
+                runProbe(SOURCE_AVF_SYSTEM_FEATURE, false, probeErrors, it)
+            } ?: hasFeature
         } else {
             false
         }
         val hasTerminalPackage = if (sdkInt >= MIN_AVF_SDK_INT) {
-            runCatching { hasVirtualizationTerminalPackage() }.getOrDefault(false)
+            runProbe(SOURCE_TERMINAL_PACKAGE, false, probeErrors, hasVirtualizationTerminalPackage)
         } else {
             false
         }
-        val hasKvm = runCatching { deviceExists(DEV_KVM_PATH) }.getOrDefault(false)
-        val hasGunyah = runCatching { deviceExists(DEV_GUNYAH_PATH) }.getOrDefault(false)
-        val availableBytes = runCatching { availableStorageBytesProvider() }.getOrDefault(-1L)
+        val hasKvm = runProbe(SOURCE_DEVICE_KVM, false, probeErrors) { deviceExists(DEV_KVM_PATH) }
+        val hasGunyah = runProbe(SOURCE_DEVICE_GUNYAH, false, probeErrors) { deviceExists(DEV_GUNYAH_PATH) }
+        val availableBytes = runProbe(SOURCE_STORAGE, -1L, probeErrors, availableStorageBytesProvider)
 
         return classify(
             snapshot = HyVmProbeSnapshot(
@@ -267,6 +345,7 @@ object HyVmCapabilityProbe {
                 availableStorageBytes = availableBytes,
                 hasAvfSystemFeature = hasAvfFeature,
                 hasVirtualizationTerminalPackage = hasTerminalPackage,
+                probeErrors = probeErrors,
             ),
             requiredStorageBytes = requiredStorageBytes,
         )
@@ -296,22 +375,38 @@ object HyVmCapabilityProbe {
         },
     )
 
+    private fun <T> runProbe(
+        source: String,
+        fallback: T,
+        errors: MutableList<HyVmProbeError>,
+        block: () -> T,
+    ): T = try {
+        block()
+    } catch (exc: Throwable) {
+        if (exc is VirtualMachineError) throw exc
+        val detail = exc.message?.takeIf { it.isNotBlank() } ?: exc.javaClass.simpleName
+        errors.add(HyVmProbeError(source = source, detail = detail))
+        fallback
+    }
+
     private fun hasPackageInstalled(context: Context, packageName: String): Boolean = try {
         context.packageManager.getPackageInfo(packageName, 0)
         true
-    } catch (_: Throwable) {
+    } catch (_: PackageManager.NameNotFoundException) {
         false
     }
 
     private fun readAvailableBytes(storageDir: File?): Long {
-        val target = storageDir ?: return -1L
-        val existing = if (target.exists()) target else target.parentFile ?: return -1L
-        return runCatching { StatFs(existing.absolutePath).availableBytes }.getOrDefault(-1L)
+        val target = storageDir
+            ?: throw IllegalStateException("Storage directory is unavailable")
+        val existing = if (target.exists()) target else target.parentFile
+            ?: throw IllegalStateException("Storage directory parent is unavailable for ${target.path}")
+        return StatFs(existing.absolutePath).availableBytes
     }
 
-    internal fun readSystemProperty(key: String): String = runCatching {
+    internal fun readSystemProperty(key: String): String {
         val cls = Class.forName("android.os.SystemProperties")
         val method = cls.getMethod("get", String::class.java, String::class.java)
-        (method.invoke(null, key, "") as? String).orEmpty()
-    }.getOrDefault("")
+        return (method.invoke(null, key, "") as? String).orEmpty()
+    }
 }

@@ -113,7 +113,7 @@ class HyVmCapabilityProbeTest {
     }
 
     @Test
-    fun classifiesInsufficientStorageFailClosedWhenStatFsThrows() {
+    fun classifiesProbeUnknownWhenStatFsThrows() {
         val result = HyVmCapabilityProbe.probe(
             sdkInt = 35,
             propertyReader = { "1" },
@@ -122,8 +122,140 @@ class HyVmCapabilityProbeTest {
             availableStorageBytesProvider = { error("statfs failed") },
             requiredStorageBytes = oneGib,
         )
-        assertTrue(result is HyVmCapability.InsufficientStorage)
+        assertTrue(result is HyVmCapability.ProbeUnknown)
+        assertFalse(result.supported)
         assertEquals(-1L, result.availableStorageBytes)
+        val unknown = result as HyVmCapability.ProbeUnknown
+        assertEquals(HyVmCapabilityProbe.REASON_PROBE_ERROR, unknown.reasonCode)
+        assertTrue(
+            unknown.probeErrors.any {
+                it.source == HyVmCapabilityProbe.SOURCE_STORAGE && it.detail.contains("statfs failed")
+            },
+        )
+    }
+
+    @Test
+    fun classifiesProbeUnknownWhenStorageReturnsNegativeBytes() {
+        val result = HyVmCapabilityProbe.probe(
+            sdkInt = 35,
+            propertyReader = { "1" },
+            hasVirtualizationFeature = { true },
+            deviceExists = { it == HyVmCapabilityProbe.DEV_KVM_PATH },
+            availableStorageBytesProvider = { -1L },
+            requiredStorageBytes = oneGib,
+        )
+        assertTrue(result is HyVmCapability.ProbeUnknown)
+        assertFalse(result.supported)
+        val unknown = result as HyVmCapability.ProbeUnknown
+        assertEquals(HyVmCapabilityProbe.REASON_PROBE_ERROR, unknown.reasonCode)
+        assertTrue(unknown.probeErrors.any { it.source == HyVmCapabilityProbe.SOURCE_STORAGE })
+    }
+
+    @Test
+    fun classifiesProbeUnknownWhenSignalProbesThrow() {
+        val propResult = HyVmCapabilityProbe.probe(
+            sdkInt = 35,
+            propertyReader = { throw SecurityException("prop denied") },
+            hasVirtualizationFeature = { false },
+            deviceExists = { false },
+            availableStorageBytesProvider = { twoGib },
+            requiredStorageBytes = oneGib,
+        )
+        assertTrue(propResult is HyVmCapability.ProbeUnknown)
+        assertTrue(
+            (propResult as HyVmCapability.ProbeUnknown).probeErrors.any {
+                it.source == HyVmCapabilityProbe.SOURCE_SYSTEM_PROPERTY && it.detail.contains("prop denied")
+            },
+        )
+
+        val featureResult = HyVmCapabilityProbe.probe(
+            sdkInt = 35,
+            propertyReader = { "0" },
+            hasVirtualizationFeature = { error("pm unavailable") },
+            deviceExists = { false },
+            availableStorageBytesProvider = { twoGib },
+            requiredStorageBytes = oneGib,
+        )
+        assertTrue(featureResult is HyVmCapability.ProbeUnknown)
+        assertTrue(
+            (featureResult as HyVmCapability.ProbeUnknown).probeErrors.any {
+                it.source == HyVmCapabilityProbe.SOURCE_VIRTUALIZATION_FEATURE
+            },
+        )
+
+        val pkgResult = HyVmCapabilityProbe.probe(
+            sdkInt = 35,
+            propertyReader = { "0" },
+            hasVirtualizationFeature = { false },
+            hasVirtualizationTerminalPackage = { throw SecurityException("pkg query blocked") },
+            deviceExists = { false },
+            availableStorageBytesProvider = { twoGib },
+            requiredStorageBytes = oneGib,
+        )
+        assertTrue(pkgResult is HyVmCapability.ProbeUnknown)
+        assertTrue(
+            (pkgResult as HyVmCapability.ProbeUnknown).probeErrors.any {
+                it.source == HyVmCapabilityProbe.SOURCE_TERMINAL_PACKAGE
+            },
+        )
+
+        val devResult = HyVmCapabilityProbe.probe(
+            sdkInt = 35,
+            propertyReader = { "0" },
+            hasVirtualizationFeature = { false },
+            deviceExists = { throw SecurityException("selinux denied $it") },
+            availableStorageBytesProvider = { twoGib },
+            requiredStorageBytes = oneGib,
+        )
+        assertTrue(devResult is HyVmCapability.ProbeUnknown)
+        val devErrors = (devResult as HyVmCapability.ProbeUnknown).probeErrors
+        assertTrue(devErrors.any { it.source == HyVmCapabilityProbe.SOURCE_DEVICE_KVM })
+        assertTrue(devErrors.any { it.source == HyVmCapabilityProbe.SOURCE_DEVICE_GUNYAH })
+    }
+
+    @Test
+    fun keepsSupportedWhenPositiveSignalAndStorageValidDespitePropertyError() {
+        val result = HyVmCapabilityProbe.probe(
+            sdkInt = 36,
+            propertyReader = { throw SecurityException("hidden api blocked") },
+            hasVirtualizationFeature = { false },
+            hasAvfSystemFeature = { true },
+            deviceExists = { false },
+            availableStorageBytesProvider = { twoGib },
+            requiredStorageBytes = oneGib,
+        )
+        assertTrue(result is HyVmCapability.SupportedAvfUnknown)
+        assertTrue(result.supported)
+    }
+
+    @Test
+    fun vmBackendReportsProbeErrorUnavailableForProbeUnknown() = runTest {
+        val fakeRunner = object : HyVmRunner {
+            override suspend fun execute(request: HyExecRequest): HyExecResult = error("should not run")
+            override fun cancelActive(commandId: String?) = Unit
+        }
+        val backend = HyVmBackend(
+            capabilityProvider = {
+                HyVmCapabilityProbe.probe(
+                    sdkInt = 35,
+                    propertyReader = { "1" },
+                    hasVirtualizationFeature = { true },
+                    deviceExists = { it == HyVmCapabilityProbe.DEV_KVM_PATH },
+                    availableStorageBytesProvider = { error("statfs failed") },
+                    requiredStorageBytes = oneGib,
+                )
+            },
+            vmRunner = fakeRunner,
+        )
+        val status = backend.probeStatus()
+        assertTrue(status is HyBackendStatus.Unavailable)
+        assertEquals(
+            HyVmCapabilityProbe.REASON_PROBE_ERROR,
+            (status as HyBackendStatus.Unavailable).reasonCode,
+        )
+        val exec = backend.execute(HyExecRequest(command = "uname"))
+        assertEquals(126, exec.exitCode)
+        assertEquals(HyVmCapabilityProbe.REASON_PROBE_ERROR, exec.stderr)
     }
 
     @Test
