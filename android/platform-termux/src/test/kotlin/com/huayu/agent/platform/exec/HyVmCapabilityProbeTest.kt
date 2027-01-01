@@ -194,4 +194,45 @@ class HyVmCapabilityProbeTest {
             lowStorageBackend.execute(HyExecRequest(command = "uname")).stderr,
         )
     }
+
+    @Test
+    fun classifiesVivoAndroid17AsSupportedViaAvfSystemFeature() {
+        val fiftyOneGib = 51L * 1024L * 1024L * 1024L
+        val result = HyVmCapabilityProbe.probe(
+            sdkInt = 37,
+            propertyReader = { "" },
+            hasVirtualizationFeature = { false },
+            hasAvfSystemFeature = { true },
+            deviceExists = { false },
+            availableStorageBytesProvider = { fiftyOneGib },
+        )
+        assertTrue(result is HyVmCapability.SupportedAvfUnknown)
+        assertTrue(result.supported)
+        assertTrue(result.hasAvfSystemFeature)
+        assertTrue(result.hasVirtualizationFeature)
+        assertFalse(result.hasKvmDevice)
+        assertFalse(result.hasGunyahDevice)
+        assertEquals(37, result.sdkInt)
+        assertEquals("", result.systemPropertyValue)
+        assertEquals(fiftyOneGib, result.availableStorageBytes)
+    }
+
+    @Test
+    fun classifiesSupportedViaVirtualizationTerminalPackageFallback() {
+        val fiftyOneGib = 51L * 1024L * 1024L * 1024L
+        val result = HyVmCapabilityProbe.probe(
+            sdkInt = 37,
+            propertyReader = { "" },
+            hasVirtualizationFeature = { false },
+            hasAvfSystemFeature = { false },
+            hasVirtualizationTerminalPackage = { true },
+            deviceExists = { false },
+            availableStorageBytesProvider = { fiftyOneGib },
+        )
+        assertTrue(result is HyVmCapability.SupportedAvfUnknown)
+        assertTrue(result.supported)
+        assertFalse(result.hasAvfSystemFeature)
+        assertFalse(result.hasKvmDevice)
+        assertFalse(result.hasGunyahDevice)
+    }
 }
