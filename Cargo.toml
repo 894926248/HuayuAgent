@@ -34,6 +34,7 @@ members = [
     "crates/mcp",
     "crates/artifacts",
     "crates/skills",
+    "crates/orchestration",
 ]
 
 [workspace.package]
