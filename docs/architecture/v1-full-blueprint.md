@@ -375,8 +375,8 @@ impl HuayuAgentEngine {
 | `feature-automations` | `design-dawn`, `core-bridge` | 事件 / Cron / `--once` 规则编辑、**动作模式切换（通知模型 / 定时脚本 / 脚本触发模型）**、执行历史、下一次唤醒预览 |
 | `feature-artifacts` | `design-dawn`, `core-bridge` | 产物索引列表、Markdown / 代码 / Diff / 图片本地预览与 SAF 导出 |
 | `platform-keepalive` | `core-bridge` | `specialUse` Foreground Service、引用计数 `WakeLock`、`AlarmManager` 精准/降级闹钟、Vivo OriginOS 保活引导（**零 `WorkManager`**） |
-| `platform-shizuku` | `core-bridge` | **内置 `HYzuku`（`HyzukuEngine`）免 Root 双模特权模块**：融合无线调试 `uid=2000` TLS 配对客户端 + 官方 `DevicePolicyManager` `Device Owner`（`HuayuAdminReceiver`，零 `Dhizuku` GPL 源码、零检测外部 Shizuku/Dhizuku App），对外统一实现 `PrivilegePort`，全局持久记住授权 |
-| `platform-termux` | `core-bridge` | 可插拔本地执行后端薄桥接：`RustNative`（内置轻量）/ 外部 **`Appine`**（首选防杀 CLI/编译，零源码混入、零 AGPL 传染）/ 外部 **`AVF / pKVM` Linux VM**（真内核虚拟机补位，按 `ro.virtualization.supported` 探测）/ `Termux`（兜底兼容）（**零内置 Ubuntu/proot/QEMU 镜像**） |
+| `platform-shizuku` | `core-bridge` | **内置 `Hyzuku`（`HyzukuEngine`）免 Root 双模特权模块**：融合无线调试 `uid=2000` TLS 配对客户端 + 官方 `DevicePolicyManager` `Device Owner`（`HyAdminReceiver`，零 `Dhizuku` GPL 源码、零检测外部 Shizuku/Dhizuku App），对外统一实现 `PrivilegePort`，全局持久记住授权 |
+| `platform-termux` | `core-bridge` | **统一 `HyExecRouter`（内部全系 `Hy*` 命名）**：`HyShell`（内置 `RustNative` + `nativeLibraryDir` 宽松协议 `.so` 工具池）/ `HySandbox`（`Wasmtime` WASI 能力沙箱，默认零权限 + fuel/内存硬上限）/ `HyVm`（Android 原生 `AVF / pKVM` `crosvm` 真内核 VM + 定制 `HyRuntime` 镜像）/ `HyExtBridge`（可选外接独立 Appine/Termux 兜底，零源码混入、零 AGPL 传染）（**零内置 Ubuntu/proot/QEMU 镜像**） |
 | `debug-api` | `core-bridge` | `com.huayu.agent.debug-api` ContentProvider（直通 `core-rpc`、Release 五击+设备凭据门禁、`FrameMetrics` 6 阶段与四维 `SystemMetrics` 采集） |
 
 ---
