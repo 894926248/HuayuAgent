@@ -84,6 +84,10 @@ impl Response {
             rootfs_dir: None,
         }
     }
+    fn storage_failure(&mut self, detail: String) {
+        self.fail("ROOTFS_STORAGE_FAILED");
+        self.stderr = detail;
+    }
     fn fail(&mut self, code: &'static str) {
         self.ok = false;
         self.exit_code = 126;
@@ -123,11 +127,19 @@ fn write_response(mut writer: impl Write, mut response: Response) -> io::Result<
     writer.write_all(&body)
 }
 
-#[derive(Default)]
 pub struct Server(
     Mutex<HashMap<String, Arc<AtomicBool>>>,
-    std::sync::RwLock<rootfs::Store>,
+    std::sync::RwLock<Result<rootfs::Store, String>>,
 );
+impl Default for Server {
+    fn default() -> Self {
+        #[cfg(target_os = "android")]
+        let store = rootfs::Store::discover();
+        #[cfg(not(target_os = "android"))]
+        let store = rootfs::Store::select([Ok(std::env::temp_dir())]);
+        Self(Mutex::default(), std::sync::RwLock::new(store))
+    }
+}
 impl Server {
     pub fn handle(
         &self,
@@ -139,20 +151,40 @@ impl Server {
             Request::RootfsStatus { id } => {
                 let store = self.1.read().expect("rootfs lock");
                 let mut reply = Response::ack(id);
+                let store = match store.as_ref() {
+                    Ok(store) => store,
+                    Err(detail) => {
+                        reply.storage_failure(detail.clone());
+                        return write_response(writer, reply);
+                    }
+                };
                 match store.status() {
                     Ok(sha) => {
                         reply.ready = Some(sha.is_some());
                         reply.sha256 = sha;
                         reply.rootfs_dir = Some(store.root.clone());
                     }
-                    Err(_) => reply.fail("ROOTFS_STATUS_FAILED"),
+                    Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+                        reply.fail("ROOTFS_STATUS_FAILED")
+                    }
+                    Err(e) => {
+                        reply.storage_failure(format!("{}: {:?}", store.root.display(), e.kind()))
+                    }
                 }
                 reply
             }
             Request::RootfsPutChunk(chunk) => {
                 let mut reply = Response::ack(chunk.id.clone());
-                if let Err(code) = self.1.write().expect("rootfs lock").put(chunk) {
-                    reply.fail(code);
+                match self.1.write().expect("rootfs lock").as_mut() {
+                    Err(detail) => reply.storage_failure(detail.clone()),
+                    Ok(store) => match store.put(chunk) {
+                        Ok(()) => (),
+                        Err(rootfs::PutError::Protocol(code)) => reply.fail(code),
+                        Err(rootfs::PutError::Storage(kind)) => reply.storage_failure(format!(
+                            "{}: {kind:?}",
+                            store.root.parent().unwrap().display()
+                        )),
+                    },
                 }
                 reply
             }
@@ -191,6 +223,7 @@ impl Server {
                 let launch = || {
                     #[cfg(target_os = "android")]
                     {
+                        let store = store.as_ref().map_err(|_| io::ErrorKind::NotConnected)?;
                         if store.status()?.is_none() {
                             return Err(io::ErrorKind::NotFound.into());
                         }
