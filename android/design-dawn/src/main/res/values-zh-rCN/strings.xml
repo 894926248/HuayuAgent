@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dawn_action_loading">处理中…</string>
+    <string name="dawn_action_success">已完成</string>
+    <string name="dawn_action_error">操作失败</string>
+    <string name="dawn_action_cancel">取消</string>
+    <string name="dawn_action_close">关闭</string>
+    <string name="dawn_action_clear">清除</string>
+    <string name="dawn_action_retry">重试</string>
+    <string name="dawn_action_dismiss">忽略</string>
+    <string name="dawn_password_show">显示密码</string>
+    <string name="dawn_password_hide">隐藏密码</string>
+    <string name="dawn_error_icon_desc">错误</string>
+</resources>

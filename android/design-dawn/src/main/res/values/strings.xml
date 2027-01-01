@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dawn_action_loading">Working…</string>
+    <string name="dawn_action_success">Done</string>
+    <string name="dawn_action_error">Failed</string>
+    <string name="dawn_action_cancel">Cancel</string>
+    <string name="dawn_action_close">Close</string>
+    <string name="dawn_action_clear">Clear</string>
+    <string name="dawn_action_retry">Retry</string>
+    <string name="dawn_action_dismiss">Dismiss</string>
+    <string name="dawn_password_show">Show password</string>
+    <string name="dawn_password_hide">Hide password</string>
+    <string name="dawn_error_icon_desc">Error</string>
+</resources>
