@@ -31,16 +31,7 @@ class AvfHyVmRunner(
                 context.checkSelfPermission("android.permission.$it") == PackageManager.PERMISSION_GRANTED
             }
         },
-        serviceAvailable = {
-            try {
-                val manager = Class.forName("android.system.virtualmachine.VirtualMachineManager")
-                context.getSystemService(manager) != null
-            } catch (_: ClassNotFoundException) {
-                false
-            } catch (_: LinkageError) {
-                false
-            }
-        },
+        serviceAvailable = { AndroidAvfVmSessionBridge.lookupManager(context) != null },
         bridge = bridge,
     )
 
@@ -64,7 +55,8 @@ class AvfHyVmRunner(
         return try {
             when {
                 !permissionGranted() -> failure("HYVM_PERMISSION_REQUIRED")
-                !serviceAvailable() || bridge == null -> failure("HYVM_AVF_UNAVAILABLE")
+                !serviceAvailable() -> failure("HYVM_AVF_UNAVAILABLE")
+                bridge == null -> failure("HYVM_BRIDGE_UNAVAILABLE")
                 else -> bridge.execute(root, request)
             }
         } catch (_: SecurityException) {

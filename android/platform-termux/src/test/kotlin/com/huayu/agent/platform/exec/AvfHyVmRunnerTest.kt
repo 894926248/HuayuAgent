@@ -1,6 +1,9 @@
 package com.huayu.agent.platform.exec
 
 import java.io.File
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Rule
@@ -45,7 +48,72 @@ class AvfHyVmRunnerTest {
     @Test fun unavailableServiceOrBridge() = runTest {
         ready()
         expect("HYVM_AVF_UNAVAILABLE", runner(service = false))
-        expect("HYVM_AVF_UNAVAILABLE", runner())
+        expect("HYVM_BRIDGE_UNAVAILABLE", runner())
+    }
+
+    @Test fun serviceLostBeforeSessionCreation() = runTest {
+        ready()
+        val bridge = AndroidAvfVmSessionBridge({ null }) { _, _ -> error("unexpected session") }
+        expect("HYVM_AVF_UNAVAILABLE", runner(bridge = bridge))
+    }
+
+    @Test fun minirootfsAndIncompleteBootArtifactsCannotBoot() = runTest {
+        ready()
+        val bridge = AndroidAvfVmSessionBridge({ Any() }) { _, _ -> error("unexpected session") }
+        expect("HYVM_KERNEL_MISSING", runner(bridge = bridge))
+        val boot = folder.newFolder("boot")
+        File(boot, "Image").writeText("kernel")
+        File(boot, "initrd.img").createNewFile()
+        assertEquals("HYVM_KERNEL_MISSING", bridge.execute(folder.root, request).stderr)
+    }
+
+    private fun guestRoot(): File {
+        val boot = folder.newFolder("boot")
+        File(boot, "vmlinuz").writeText("kernel")
+        File(boot, "initrd.img").writeText("payload")
+        return folder.root
+    }
+
+    @Test fun platformRejectionIsRedactedAndNeverRunsOnHost() = runTest {
+        val root = guestRoot()
+        val manager = Any()
+        val bridge = AndroidAvfVmSessionBridge({ manager }) { service, guest ->
+            assertSame(manager, service)
+            assertEquals("vmlinuz", guest.kernel.name)
+            assertEquals("initrd.img", guest.initrd.name)
+            throw NoSuchMethodException("private")
+        }
+        val result = bridge.execute(root, request)
+        assertEquals(126, result.exitCode)
+        assertEquals("HYVM_BRIDGE_UNAVAILABLE", result.stderr)
+        assertEquals("", result.stdout)
+    }
+
+    @Test fun creationWithoutGuestProtocolIsNotSuccess() = runTest {
+        val bridge = AndroidAvfVmSessionBridge({ Any() }) { _, _ -> Unit }
+        assertEquals("HYVM_BRIDGE_UNAVAILABLE", bridge.execute(guestRoot(), request).stderr)
+    }
+
+    @Test fun cancelIsSelectiveIdempotentAndDoesNotPoisonLaterSessions() = runTest {
+        val root = guestRoot()
+        val bridge = AndroidAvfVmSessionBridge({ Any() }) { _, _ -> awaitCancellation() }
+        bridge.cancelActive(null)
+        fun start(id: String?) = async(start = CoroutineStart.UNDISPATCHED) {
+            bridge.execute(root, request.copy(commandId = id))
+        }
+        val first = start("same")
+        val second = start("same")
+        val other = start(null)
+        repeat(2) { bridge.cancelActive("same") }
+        assertEquals("HYVM_CANCELLED", first.await().stderr)
+        assertEquals("HYVM_CANCELLED", second.await().stderr)
+        assertTrue(other.isActive)
+        val next = start("same")
+        assertTrue(next.isActive)
+        repeat(2) { bridge.cancelActive(null) }
+        assertEquals("HYVM_CANCELLED", other.await().stderr)
+        assertEquals("HYVM_CANCELLED", next.await().stderr)
+        bridge.cancelActive(null)
     }
 
     @Test fun permissionRevokedAtBinding() = runTest {
