@@ -101,9 +101,43 @@ object HyObservationSpec {
         return out
     }
 
+    private val SENSITIVE_AUTOCOMPLETE_TOKENS = setOf(
+        "password",
+        "new-password",
+        "current-password",
+        "one-time-code",
+        "cc-number",
+        "cc-csc",
+        "cc-exp",
+    )
+
+    private val SENSITIVE_NAME_REGEX = Regex(
+        "(?i)(?:^|[_\\-.\\s])(password|passwd|passcode|otp|totp|2fa|mfa|cvv|cvc|secret|api[_-]?key|access[_-]?token)(?:$|[_\\-.\\s])",
+    )
+
     fun isProtected(props: Map<String, Any?>): Boolean {
-        val flag = props["protected"] ?: return false
-        return flag == true || flag.toString().equals("true", ignoreCase = true)
+        val flag = props["protected"]
+        if (flag == true || flag?.toString().equals("true", ignoreCase = true)) return true
+        val type = (props["type"] ?: props["inputType"])?.toString()?.lowercase()
+        if (type == "password") return true
+        val autocomplete = props["autocomplete"]?.toString()?.lowercase()
+        if (!autocomplete.isNullOrBlank() && SENSITIVE_AUTOCOMPLETE_TOKENS.any { autocomplete.contains(it) }) {
+            return true
+        }
+        return false
+    }
+
+    fun isProtectedNode(node: HyAxNode, props: Map<String, Any?> = propMap(node)): Boolean {
+        if (isProtected(props)) return true
+        if (node.role == "textbox" || node.role == "searchbox") {
+            val name = node.name.orEmpty()
+            val propName = props["name"]?.toString().orEmpty()
+            if (propName.isNotBlank() && SENSITIVE_NAME_REGEX.containsMatchIn(propName)) return true
+            if (name.isNotBlank() && SENSITIVE_NAME_REGEX.containsMatchIn(name) && isTruthy(props["password"])) {
+                return true
+            }
+        }
+        return false
     }
 
     fun isTruthy(value: Any?): Boolean = value == true || value?.toString().equals("true", ignoreCase = true)
@@ -123,10 +157,26 @@ object HyObservationSpec {
             return node.childIds.flatMap { childId -> collectVisibleChildren(childId, nextSeen) }
         }
 
+        // Collect every descendant beneath protected nodes so stripped children cannot
+        // become orphaned top-level roots in renderFull / renderReadable.
+        val protectedDescendantIds = HashSet<String>()
+        fun markProtectedSubtree(id: String) {
+            if (!protectedDescendantIds.add(id)) return
+            val target = byId[id] ?: return
+            for (cid in target.childIds) markProtectedSubtree(cid)
+        }
+        for (node in entry.nodes) {
+            val props = propMap(node)
+            if (isProtectedNode(node, props)) {
+                for (cid in node.childIds) markProtectedSubtree(cid)
+            }
+        }
+
         val sanitizedNodes = entry.nodes
-            .filter { node -> !node.ignored && node.role != "InlineTextBox" }
+            .filter { node -> !node.ignored && node.role != "InlineTextBox" && node.nodeId !in protectedDescendantIds }
             .map { node ->
-                val protectedValue = node.properties.any { it.name == "protected" && isTruthy(it.value) }
+                val props = propMap(node)
+                val protectedValue = isProtectedNode(node, props)
                 var childIds = if (protectedValue) {
                     emptyList()
                 } else {
@@ -146,9 +196,15 @@ object HyObservationSpec {
                 }
 
                 if (protectedValue) {
+                    val safeProps = node.properties
+                        .filterNot { it.name == "value" }
+                        .let { list ->
+                            if (list.any { it.name == "protected" }) list
+                            else list + HyAxProperty("protected", true)
+                        }
                     node.copy(
                         value = null,
-                        properties = node.properties.filterNot { it.name == "value" },
+                        properties = safeProps,
                         childIds = emptyList(),
                     )
                 } else {
@@ -351,7 +407,7 @@ class StableRefRegistry {
                     backendNodeId = key,
                     role = node.role,
                     name = HyObservationSpec.clean(node.name, 96),
-                    protected = HyObservationSpec.isProtected(props),
+                    protected = HyObservationSpec.isProtectedNode(node, props),
                 )
             }
         }
@@ -378,6 +434,11 @@ data class HyObservationDiffNode(
  * `renderAxObservation`, and `renderObservationDiff` from Orca `observation.js`.
  */
 object HyObservationRenderer {
+    private const val INTERACTIVE_OVERFLOW_SUFFIX =
+        " (truncated; pass mode=\"full\", selector, or larger maxNodes if needed)"
+    private const val READABLE_OVERFLOW_MARKER = "\n[readable text truncated]"
+    private const val FULL_OVERFLOW_MARKER = "\n[observation truncated]"
+
     fun render(
         trees: List<HyAxTree>,
         stableRefs: StableRefRegistry,
@@ -401,13 +462,15 @@ object HyObservationRenderer {
         val nodeLimit = budget.clampedNodes()
         val charLimit = budget.clampedChars(HyObservationMode.Interactive)
         val lines = mutableListOf(HyObservationSpec.SOURCE_INTERACTIVE, "---")
-        var totalChars = 26
+        var totalChars = lines.joinToString("\n").length
         var count = 0
         var truncated = false
         val usedRefs = LinkedHashMap<String, HyStableRefInfo>()
+        // Reserve worst-case footer length including overflow marker so final output never exceeds charLimit.
+        val reservedFooterChars = "\n---\ninteractive: $nodeLimit$INTERACTIVE_OVERFLOW_SUFFIX".length
 
         fun pushLine(line: String): Boolean {
-            if (totalChars + line.length + 1 > charLimit) {
+            if (totalChars + 1 + line.length + reservedFooterChars > charLimit) {
                 truncated = true
                 return false
             }
@@ -486,7 +549,7 @@ object HyObservationRenderer {
                 val backendId = node.backendNodeId ?: continue
                 val refEntry = stableRefs.lookupByFrameAndNode(frame.frameId, backendId) ?: continue
                 val props = HyObservationSpec.propMap(node)
-                val isProtected = HyObservationSpec.isProtected(props)
+                val isProtected = HyObservationSpec.isProtectedNode(node, props)
                 val alias = HyObservationSpec.aliasFor(role)
                 val name = HyObservationSpec.clean(node.name, 96)
                 val rawVal = if (isProtected) {
@@ -531,14 +594,18 @@ object HyObservationRenderer {
         }
 
         lines.add("---")
-        val suffix = if (truncated) {
-            " (truncated; pass mode=\"full\", selector, or larger maxNodes if needed)"
-        } else {
-            ""
-        }
+        val suffix = if (truncated) INTERACTIVE_OVERFLOW_SUFFIX else ""
         lines.add("interactive: $count$suffix")
+        val renderedText = lines.joinToString("\n").let { text ->
+            if (text.length <= charLimit) text
+            else {
+                truncated = true
+                val marker = "\n---\ninteractive: $count (truncated)"
+                text.take((charLimit - marker.length).coerceAtLeast(0)) + marker
+            }
+        }
         return HyRenderedObservation(
-            text = lines.joinToString("\n"),
+            text = renderedText,
             nodeCount = count,
             truncated = truncated,
             refs = usedRefs,
@@ -550,14 +617,15 @@ object HyObservationRenderer {
         budget: HyObservationBudget = HyObservationBudget(maxChars = HyObservationBudget.DEFAULT_MAX_CHARS_READABLE),
     ): HyRenderedObservation {
         val charLimit = budget.clampedChars(HyObservationMode.Readable)
+        val contentLimit = (charLimit - READABLE_OVERFLOW_MARKER.length).coerceAtLeast(0)
         val buffer = StringBuilder()
         var truncated = false
         var nodeCount = 0
 
         fun append(text: String) {
             if (text.isEmpty() || truncated) return
-            if (buffer.length + text.length > charLimit) {
-                val remain = charLimit - buffer.length
+            if (buffer.length + text.length > contentLimit) {
+                val remain = contentLimit - buffer.length
                 if (remain > 0) buffer.append(text.take(remain))
                 truncated = true
                 return
@@ -590,7 +658,7 @@ object HyObservationRenderer {
             fun walk(node: HyAxNode, parentName: String) {
                 if (truncated || !seen.add(node.nodeId)) return
                 val props = HyObservationSpec.propMap(node)
-                if (HyObservationSpec.isProtected(props)) return
+                if (HyObservationSpec.isProtectedNode(node, props)) return
                 nodeCount++
 
                 when (node.role) {
@@ -633,7 +701,7 @@ object HyObservationRenderer {
             .replace(Regex("[ \\t]+\\n"), "\n")
             .replace(Regex("\\n{3,}"), "\n\n")
             .trim()
-        val finalText = if (truncated) "$normalized\n[readable text truncated]" else normalized
+        val finalText = if (truncated) "$normalized$READABLE_OVERFLOW_MARKER" else normalized
         return HyRenderedObservation(
             text = finalText,
             nodeCount = nodeCount,
@@ -648,6 +716,7 @@ object HyObservationRenderer {
         budget: HyObservationBudget = HyObservationBudget(maxChars = HyObservationBudget.DEFAULT_MAX_CHARS_FULL),
     ): HyRenderedObservation {
         val charLimit = budget.clampedChars(HyObservationMode.Full)
+        val contentLimit = (charLimit - FULL_OVERFLOW_MARKER.length).coerceAtLeast(0)
         val nodeLimit = budget.clampedNodes()
         val sb = StringBuilder()
         var nodeCount = 0
@@ -655,7 +724,7 @@ object HyObservationRenderer {
         val usedRefs = LinkedHashMap<String, HyStableRefInfo>()
 
         fun appendLine(line: String): Boolean {
-            if (sb.length + line.length + 1 > charLimit) {
+            if (sb.length + line.length + 1 > contentLimit) {
                 truncated = true
                 return false
             }
@@ -686,7 +755,7 @@ object HyObservationRenderer {
                     return
                 }
                 val props = HyObservationSpec.propMap(node)
-                val isProtected = HyObservationSpec.isProtected(props)
+                val isProtected = HyObservationSpec.isProtectedNode(node, props)
                 val refEntry = node.backendNodeId?.let { stableRefs.lookupByFrameAndNode(frame.frameId, it) }
                 val indent = "  ".repeat(depth.coerceAtMost(12))
                 val prefix = if (refEntry != null) "[${refEntry.ref}] " else ""
@@ -727,7 +796,7 @@ object HyObservationRenderer {
         }
 
         val raw = sb.toString().trimEnd()
-        val finalText = if (truncated) "$raw\n[observation truncated]" else raw
+        val finalText = if (truncated) "$raw$FULL_OVERFLOW_MARKER" else raw
         return HyRenderedObservation(
             text = finalText,
             nodeCount = nodeCount,
@@ -755,5 +824,150 @@ object HyObservationRenderer {
             lines.add("removed: ${removed.joinToString(", ")}")
         }
         return lines.joinToString("\n")
+    }
+}
+
+/**
+ * Result of read-only login / 2FA / CAPTCHA challenge detection over observation trees.
+ */
+data class HyChallengeDetection(
+    val primaryReason: HyNeedsYouReason,
+    val indicator: String,
+    val flags: Set<HyNeedsYouReason>,
+)
+
+/**
+ * Pure Kotlin read-only detector shared across CDP, Accessibility fallback, and unit tests.
+ *
+ * Redline: strictly read-only detection. NEVER attempts to solve, click through, wait out,
+ * or bypass login, 2FA, or CAPTCHA challenges.
+ */
+object HyChallengeDetector {
+    private val CAPTCHA_URL_MARKERS = listOf(
+        "recaptcha",
+        "hcaptcha",
+        "challenges.cloudflare.com",
+        "arkoselabs",
+        "funcaptcha",
+        "geetest",
+    )
+
+    private val CAPTCHA_TEXT_MARKERS = listOf(
+        "verify you are human",
+        "are you a robot",
+        "just a moment...",
+        "checking your browser",
+        "security verification",
+        "cf-turnstile",
+        "recaptcha",
+        "hcaptcha",
+        "altcha",
+        "人机验证",
+        "安全验证",
+        "请完成验证",
+    )
+
+    private val TWO_FA_INPUT_MARKERS = listOf(
+        "one-time-code",
+        "otp",
+        "totp",
+        "2fa",
+        "mfa",
+        "authenticator",
+        "two-factor",
+    )
+
+    private val TWO_FA_URL_MARKERS = listOf(
+        "verify",
+        "challenge",
+        "2fa",
+        "mfa",
+        "otp",
+        "two-factor",
+    )
+
+    private val TWO_FA_TEXT_MARKERS = listOf(
+        "two-factor",
+        "2-step verification",
+        "verification code",
+        "authenticator app",
+        "双重验证",
+        "验证码",
+    )
+
+    fun detect(
+        trees: List<HyAxTree>,
+        url: String = "",
+        title: String = "",
+    ): HyChallengeDetection? {
+        val lowerUrl = url.lowercase()
+        val flags = LinkedHashSet<HyNeedsYouReason>()
+        var captchaIndicator: String? = null
+        var twoFaIndicator: String? = null
+        var loginIndicator: String? = null
+
+        val textParts = StringBuilder()
+        if (title.isNotBlank()) textParts.append(title.lowercase()).append(' ')
+
+        for (entry in trees) {
+            val frameUrl = entry.frame.url?.lowercase().orEmpty()
+            if (captchaIndicator == null) {
+                CAPTCHA_URL_MARKERS.firstOrNull { frameUrl.contains(it) }?.let {
+                    captchaIndicator = "iframe:$it"
+                    flags.add(HyNeedsYouReason.CaptchaDetected)
+                }
+            }
+            for (node in entry.nodes) {
+                if (node.ignored) continue
+                val nameLower = node.name?.lowercase().orEmpty()
+                if (nameLower.isNotBlank() && textParts.length < 4000) {
+                    textParts.append(nameLower).append(' ')
+                }
+                val props = HyObservationSpec.propMap(node)
+                val autocomplete = props["autocomplete"]?.toString()?.lowercase().orEmpty()
+                val propName = props["name"]?.toString()?.lowercase().orEmpty()
+                val typeAttr = (props["type"] ?: props["inputType"])?.toString()?.lowercase().orEmpty()
+
+                if (twoFaIndicator == null && (node.role == "textbox" || node.role == "spinbutton")) {
+                    val combined = "$autocomplete $propName $nameLower"
+                    if (TWO_FA_INPUT_MARKERS.any { combined.contains(it) }) {
+                        twoFaIndicator = "otp_input"
+                        flags.add(HyNeedsYouReason.TwoFactorRequired)
+                    }
+                }
+                if (loginIndicator == null && (node.role == "textbox" || node.role == "searchbox")) {
+                    if (typeAttr == "password" || autocomplete.contains("password") ||
+                        (HyObservationSpec.isProtected(props) && !autocomplete.startsWith("cc-"))
+                    ) {
+                        loginIndicator = "password_input"
+                        flags.add(HyNeedsYouReason.LoginRequired)
+                    }
+                }
+            }
+        }
+
+        val combinedText = textParts.toString()
+        if (captchaIndicator == null) {
+            CAPTCHA_TEXT_MARKERS.firstOrNull { combinedText.contains(it) || lowerUrl.contains(it) }?.let {
+                captchaIndicator = it
+                flags.add(HyNeedsYouReason.CaptchaDetected)
+            }
+        }
+        if (twoFaIndicator == null) {
+            val urlMatches = TWO_FA_URL_MARKERS.any { lowerUrl.contains(it) }
+            if (urlMatches) {
+                TWO_FA_TEXT_MARKERS.firstOrNull { combinedText.contains(it) }?.let {
+                    twoFaIndicator = it
+                    flags.add(HyNeedsYouReason.TwoFactorRequired)
+                }
+            }
+        }
+
+        return when {
+            captchaIndicator != null -> HyChallengeDetection(HyNeedsYouReason.CaptchaDetected, captchaIndicator, flags)
+            twoFaIndicator != null -> HyChallengeDetection(HyNeedsYouReason.TwoFactorRequired, twoFaIndicator, flags)
+            loginIndicator != null -> HyChallengeDetection(HyNeedsYouReason.LoginRequired, loginIndicator, flags)
+            else -> null
+        }
     }
 }

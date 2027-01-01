@@ -78,7 +78,23 @@ enum class HyNeedsYouReason(val wireName: String) {
     LoginRequired("login_required"),
     TwoFactorRequired("two_factor_required"),
     HumanVerificationRequired("human_verification_required"),
+    CaptchaDetected("captcha_detected");
+
+    companion object {
+        fun fromWireName(raw: String?): HyNeedsYouReason? {
+            val normalized = raw?.trim()?.lowercase() ?: return null
+            return entries.firstOrNull { it.wireName == normalized }
+                ?: when (normalized) {
+                    "captcha", "challenge_detected", "bot_challenge" -> CaptchaDetected
+                    "2fa", "mfa", "otp" -> TwoFactorRequired
+                    "login", "signin", "auth_required" -> LoginRequired
+                    else -> null
+                }
+        }
+    }
 }
+
+typealias NeedsYouReason = HyNeedsYouReason
 
 /**
  * Structured event emitted when `HyBrowser` automatically promotes a tab to [HyBrowserMode.Headed]
@@ -131,6 +147,8 @@ data class HyObservationSnapshot(
     val truncated: Boolean,
     val refs: Map<String, HyStableRefInfo>,
     val needsYouReason: HyNeedsYouReason? = null,
+    val needsYouIndicator: String? = null,
+    val challengeFlags: Set<HyNeedsYouReason> = emptySet(),
 )
 
 /**
@@ -243,10 +261,96 @@ object HyBrowserErrors {
 
     internal fun sanitizeMessage(raw: String, maxLen: Int = 240): String {
         val singleLine = raw
-            .replace(Regex("(?i)(cookie|set-cookie|authorization|bearer|password|token)\\s*[:=]\\s*[^;\\s]+"), "$1=[REDACTED]")
+            .replace(
+                Regex("(?i)(set-cookie|cookie|authorization|bearer|x-api-key|x-auth-token|password|passwd|secret|token|sessionid|session_id|session|sid|jwt)\\s*[:=]\\s*[^;\\s,\"']+"),
+                "$1=[REDACTED]",
+            )
+            .replace(Regex("(?i)(bearer)\\s+[A-Za-z0-9._~+/=-]{8,}"), "$1 [REDACTED]")
             .replace(Regex("\\s+"), " ")
             .trim()
-        return if (singleLine.length > maxLen) singleLine.take(maxLen - 1) + "…" else singleLine
+        return if (singleLine.length > maxLen) singleLine.take((maxLen - 1).coerceAtLeast(0)) + "…" else singleLine
+    }
+}
+
+/**
+ * Strict validator for stable refs (`e1`, `e2`, ...) and backend DOM node keys.
+ */
+object HyRefValidator {
+    private val STABLE_REF_REGEX = Regex("^e[1-9][0-9]{0,6}$")
+    private val BACKEND_NODE_KEY_REGEX = Regex("^[A-Za-z0-9:._-]{1,128}$")
+
+    fun isStableRefFormat(ref: String): Boolean = STABLE_REF_REGEX.matches(ref)
+
+    fun isValidBackendNodeKey(key: String): Boolean = BACKEND_NODE_KEY_REGEX.matches(key)
+
+    sealed interface Resolution {
+        data class Resolved(val backendNodeId: String?) : Resolution
+        data class Invalid(val problem: RpcProblemDetails) : Resolution
+    }
+
+    fun resolve(
+        registry: StableRefRegistry,
+        ref: String?,
+        selector: String?,
+        requireTarget: Boolean,
+    ): Resolution {
+        val cleanRef = ref?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanSelector = selector?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanRef == null) {
+            if (requireTarget && cleanSelector == null) {
+                return Resolution.Invalid(HyBrowserErrors.invalidArgument("Action requires ref or selector"))
+            }
+            return Resolution.Resolved(null)
+        }
+        val entry = registry.lookupByRef(cleanRef)
+        if (entry != null) {
+            return Resolution.Resolved(entry.backendNodeId)
+        }
+        if (isStableRefFormat(cleanRef)) {
+            return Resolution.Invalid(HyBrowserErrors.notFound("Stale or unknown ref: $cleanRef"))
+        }
+        if (!isValidBackendNodeKey(cleanRef)) {
+            return Resolution.Invalid(HyBrowserErrors.invalidArgument("Invalid ref format"))
+        }
+        return Resolution.Resolved(cleanRef)
+    }
+}
+
+/**
+ * Security gate for `eval_js` calls across `HyBrowser` backends.
+ */
+object HyEvalJsPolicy {
+    const val MAX_SCRIPT_CHARS: Int = 16_384
+    const val MAX_RESULT_CHARS: Int = 64_000
+    const val MIN_RESULT_CHARS: Int = 100
+
+    private val BLOCKED_PATTERNS = listOf(
+        Regex("(?i)\\bdocument\\s*\\.\\s*cookie\\b"),
+        Regex("(?i)\\bwindow\\s*\\.\\s*localStorage\\b"),
+        Regex("(?i)\\blocalStorage\\b"),
+        Regex("(?i)\\bsessionStorage\\b"),
+        Regex("(?i)\\bindexedDB\\b"),
+        Regex("(?i)\\bchrome\\s*\\.\\s*cookies\\b"),
+        Regex("(?i)\\bNetwork\\.getCookies\\b"),
+        Regex("(?i)\\bHyBrowserBridge\\b"),
+    )
+
+    fun validate(script: String, allowEvalJs: Boolean): RpcProblemDetails? {
+        if (!allowEvalJs) {
+            return HyBrowserErrors.permissionDenied("eval_js is disabled by default policy")
+        }
+        if (script.isBlank()) {
+            return HyBrowserErrors.invalidArgument("Script must not be blank")
+        }
+        if (script.length > MAX_SCRIPT_CHARS) {
+            return HyBrowserErrors.invalidArgument("Script exceeds max length ($MAX_SCRIPT_CHARS chars)")
+        }
+        for (pattern in BLOCKED_PATTERNS) {
+            if (pattern.containsMatchIn(script)) {
+                return HyBrowserErrors.permissionDenied("eval_js blocked access to restricted browser storage or bridge")
+            }
+        }
+        return null
     }
 }
 
@@ -336,6 +440,9 @@ sealed interface HyBrowserCommand {
         val submit: Boolean = false,
     ) : HyBrowserCommand {
         override val wireMethod: String = "type"
+
+        override fun toString(): String =
+            "Type(tabId=$tabId, ref=$ref, selector=$selector, text=[REDACTED:${text.length}], clearFirst=$clearFirst, submit=$submit)"
     }
 
     data class Press(
@@ -379,6 +486,9 @@ sealed interface HyBrowserCommand {
         val maxResultChars: Int = 16_000,
     ) : HyBrowserCommand {
         override val wireMethod: String = "eval_js"
+
+        override fun toString(): String =
+            "EvalJs(tabId=$tabId, scriptLength=${script.length}, maxResultChars=$maxResultChars)"
     }
 
     data class Screenshot(

@@ -349,7 +349,9 @@ fun HyBrowserPanel(
                 val gateText = when (pendingGate.reason) {
                     HyNeedsYouReason.LoginRequired -> stringResource(R.string.hy_browser_needs_you_login)
                     HyNeedsYouReason.TwoFactorRequired -> stringResource(R.string.hy_browser_needs_you_2fa)
-                    HyNeedsYouReason.HumanVerificationRequired -> stringResource(R.string.hy_browser_needs_you_challenge)
+                    HyNeedsYouReason.HumanVerificationRequired,
+                    HyNeedsYouReason.CaptchaDetected,
+                    -> stringResource(R.string.hy_browser_needs_you_challenge)
                 }
                 Row(
                     modifier = Modifier

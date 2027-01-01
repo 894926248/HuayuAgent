@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
+import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
@@ -15,12 +16,15 @@ import android.webkit.WebViewClient
 import java.io.ByteArrayOutputStream
 import java.util.LinkedHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,8 +52,14 @@ class HyWebViewEngine(
     private val maxTabs: Int = DEFAULT_MAX_TABS,
     private val headlessWidthPx: Int = DEFAULT_HEADLESS_WIDTH_PX,
     private val headlessHeightPx: Int = DEFAULT_HEADLESS_HEIGHT_PX,
+    private val allowEvalJs: Boolean = false,
+    private val loadTimeoutMs: Long = DEFAULT_LOAD_TIMEOUT_MS,
+    private val actionTimeoutMs: Long = DEFAULT_EVAL_TIMEOUT_MS,
 ) : HyBrowserPort {
     override val backendKind: HyBrowserBackendKind = HyBrowserBackendKind.WebView
+
+    private val clampedLoadTimeoutMs = loadTimeoutMs.coerceIn(1_000L, 60_000L)
+    private val clampedActionTimeoutMs = actionTimeoutMs.coerceIn(250L, 30_000L)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val tabCounter = AtomicInteger(1)
@@ -75,6 +85,7 @@ class HyWebViewEngine(
         var canGoForward: Boolean = false,
         var needsYouReason: HyNeedsYouReason? = null,
         var pendingPageLoad: CompletableDeferred<Unit>? = null,
+        var destroyed: Boolean = false,
     )
 
     private fun publishStateLocked() {
@@ -101,7 +112,7 @@ class HyWebViewEngine(
      * detach/re-attach churn and `IllegalStateException`.
      */
     fun acquireWebViewForHost(tabId: String, targetParent: ViewGroup? = null): WebView? {
-        val record = synchronized(tabs) { tabs[tabId] } ?: return null
+        val record = synchronized(tabs) { tabs[tabId]?.takeUnless { it.destroyed } } ?: return null
         val parent = record.webView.parent as? ViewGroup
         if (parent != null && parent !== targetParent) parent.removeView(record.webView)
         return record.webView
@@ -109,15 +120,26 @@ class HyWebViewEngine(
 
     /**
      * Switches a tab between [HyBrowserMode.Headed] and [HyBrowserMode.Headless] without reloading.
+     * Preserves live DOM, scroll offset, `stableRefs`, and shared [cookiePool] session state.
      */
-    fun setTabMode(tabId: String, mode: HyBrowserMode): Boolean = synchronized(tabs) {
-        val record = tabs[tabId] ?: return false
-        record.mode = mode
-        if (mode == HyBrowserMode.Headless) {
-            ensureOffscreenLayout(record.webView)
+    fun setTabMode(tabId: String, mode: HyBrowserMode): Boolean {
+        val record = synchronized(tabs) {
+            val rec = tabs[tabId]?.takeUnless { it.destroyed } ?: return false
+            if (rec.mode == mode) return true
+            rec.mode = mode
+            publishStateLocked()
+            rec
         }
-        publishStateLocked()
-        true
+        if (mode == HyBrowserMode.Headless) {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                ensureOffscreenLayout(record.webView)
+            } else {
+                record.webView.post {
+                    if (!record.destroyed) ensureOffscreenLayout(record.webView)
+                }
+            }
+        }
+        return true
     }
 
     /**
@@ -187,15 +209,23 @@ class HyWebViewEngine(
             if (url == "about:blank") loadSignal.complete(Unit)
         }
 
-        withTimeoutOrNull(DEFAULT_LOAD_TIMEOUT_MS) { loadSignal.await() }
+        try {
+            withTimeoutOrNull(clampedLoadTimeoutMs) { loadSignal.await() }
+        } finally {
+            if (record.pendingPageLoad === loadSignal) {
+                record.pendingPageLoad = null
+            }
+        }
         withContext(Dispatchers.Main.immediate) {
-            installObservationScript(record)
-            record.canGoBack = record.webView.canGoBack()
-            record.canGoForward = record.webView.canGoForward()
-            record.url = record.webView.url ?: record.url
-            record.title = record.webView.title.orEmpty()
-            record.isLoading = false
-            synchronized(tabs) { publishStateLocked() }
+            if (!record.destroyed) {
+                installObservationScript(record)
+                record.canGoBack = record.webView.canGoBack()
+                record.canGoForward = record.webView.canGoForward()
+                record.url = record.webView.url ?: record.url
+                record.title = record.webView.title.orEmpty()
+                record.isLoading = false
+                synchronized(tabs) { publishStateLocked() }
+            }
         }
 
         val info = snapshotTabInfo(record.tabId)
@@ -255,17 +285,8 @@ class HyWebViewEngine(
 
         val url = payload.optString("url", record.url)
         val title = payload.optString("title", record.title)
-        val gateObj = payload.optJSONObject("gate")
-        val needsYouEvent = gateObj?.let { g ->
-            val reason = HyNeedsYouReason.entries.firstOrNull { it.wireName == g.optString("reason") }
-            if (reason != null) {
-                promoteToHeadedAndNotify(record, url, title, reason, g.optString("indicator"))
-            } else {
-                null
-            }
-        }
-
         val treesArr = payload.optJSONArray("trees") ?: JSONArray()
+        val treeTruncated = payload.optBoolean("treeTruncated", false)
         val parsedTrees = HyObservationSpec.parseTreesJson(treesArr)
         val rendered = HyObservationRenderer.render(
             trees = parsedTrees,
@@ -273,6 +294,28 @@ class HyWebViewEngine(
             mode = command.mode,
             budget = command.budget,
         )
+
+        val flags = LinkedHashSet<HyNeedsYouReason>()
+        val jsFlagsArr = payload.optJSONArray("challengeFlags")
+        if (jsFlagsArr != null) {
+            for (i in 0 until jsFlagsArr.length()) {
+                HyNeedsYouReason.fromWireName(jsFlagsArr.optString(i))?.let(flags::add)
+            }
+        }
+        val gateObj = payload.optJSONObject("gate")
+        val jsReason = gateObj?.let { HyNeedsYouReason.fromWireName(it.optString("reason")) }
+        val jsIndicator = gateObj?.optString("indicator")?.takeIf { it.isNotBlank() }
+        val kotlinDetection = HyChallengeDetector.detect(parsedTrees, url, title)
+        kotlinDetection?.flags?.let(flags::addAll)
+
+        val resolvedReason = jsReason ?: kotlinDetection?.primaryReason
+        val resolvedIndicator = jsIndicator ?: kotlinDetection?.indicator
+        val needsYouEvent = if (resolvedReason != null) {
+            flags.add(resolvedReason)
+            promoteToHeadedAndNotify(record, url, title, resolvedReason, resolvedIndicator.orEmpty())
+        } else {
+            null
+        }
 
         return HyBrowserActionResult.success(
             backend = backendKind,
@@ -284,9 +327,11 @@ class HyWebViewEngine(
                 title = title,
                 text = rendered.text,
                 nodeCount = rendered.nodeCount,
-                truncated = rendered.truncated,
+                truncated = rendered.truncated || treeTruncated,
                 refs = rendered.refs,
                 needsYouReason = needsYouEvent?.reason ?: record.needsYouReason,
+                needsYouIndicator = needsYouEvent?.indicator ?: resolvedIndicator,
+                challengeFlags = flags,
             ),
             summary = "Observed ${rendered.nodeCount} nodes (${command.mode.wireName})",
         )
@@ -296,7 +341,10 @@ class HyWebViewEngine(
         val record = resolveTab(command.tabId)
             ?: return HyBrowserActionResult.failure(backendKind, HyBrowserErrors.notFound("No active browser tab"))
         guardHumanTakeover(record)?.let { return it }
-        val nodeKey = resolveBackendNodeId(record, command.ref)
+        val nodeKey = when (val res = HyRefValidator.resolve(record.stableRefs, command.ref, command.selector, requireTarget = true)) {
+            is HyRefValidator.Resolution.Invalid -> return HyBrowserActionResult.failure(backendKind, res.problem)
+            is HyRefValidator.Resolution.Resolved -> res.backendNodeId
+        }
         withContext(Dispatchers.Main.immediate) { installObservationScript(record) }
         return runDomAction(record, HyObservationScript.clickCall(nodeKey, command.selector))
     }
@@ -305,7 +353,13 @@ class HyWebViewEngine(
         val record = resolveTab(command.tabId)
             ?: return HyBrowserActionResult.failure(backendKind, HyBrowserErrors.notFound("No active browser tab"))
         guardHumanTakeover(record)?.let { return it }
-        val nodeKey = resolveBackendNodeId(record, command.ref)
+        if (command.text.length > HyBrowserJsBridge.MAX_TYPE_TEXT_CHARS) {
+            return HyBrowserActionResult.failure(backendKind, HyBrowserErrors.invalidArgument("type text exceeds max length"))
+        }
+        val nodeKey = when (val res = HyRefValidator.resolve(record.stableRefs, command.ref, command.selector, requireTarget = true)) {
+            is HyRefValidator.Resolution.Invalid -> return HyBrowserActionResult.failure(backendKind, res.problem)
+            is HyRefValidator.Resolution.Resolved -> res.backendNodeId
+        }
         withContext(Dispatchers.Main.immediate) { installObservationScript(record) }
         return runDomAction(
             record,
@@ -317,16 +371,25 @@ class HyWebViewEngine(
         val record = resolveTab(command.tabId)
             ?: return HyBrowserActionResult.failure(backendKind, HyBrowserErrors.notFound("No active browser tab"))
         guardHumanTakeover(record)?.let { return it }
-        val nodeKey = resolveBackendNodeId(record, command.ref)
+        if (command.key.isBlank() || command.key.length > HyBrowserJsBridge.MAX_KEY_NAME_CHARS) {
+            return HyBrowserActionResult.failure(backendKind, HyBrowserErrors.invalidArgument("Invalid key name"))
+        }
+        val nodeKey = when (val res = HyRefValidator.resolve(record.stableRefs, command.ref, command.selector, requireTarget = false)) {
+            is HyRefValidator.Resolution.Invalid -> return HyBrowserActionResult.failure(backendKind, res.problem)
+            is HyRefValidator.Resolution.Resolved -> res.backendNodeId
+        }
         withContext(Dispatchers.Main.immediate) { installObservationScript(record) }
-        return runDomAction(record, HyObservationScript.pressCall(nodeKey, command.selector, command.key))
+        return runDomAction(record, HyObservationScript.pressCall(nodeKey, command.selector, command.key.trim()))
     }
 
     override suspend fun select(command: HyBrowserCommand.Select): HyBrowserActionResult<String> {
         val record = resolveTab(command.tabId)
             ?: return HyBrowserActionResult.failure(backendKind, HyBrowserErrors.notFound("No active browser tab"))
         guardHumanTakeover(record)?.let { return it }
-        val nodeKey = resolveBackendNodeId(record, command.ref)
+        val nodeKey = when (val res = HyRefValidator.resolve(record.stableRefs, command.ref, command.selector, requireTarget = true)) {
+            is HyRefValidator.Resolution.Invalid -> return HyBrowserActionResult.failure(backendKind, res.problem)
+            is HyRefValidator.Resolution.Resolved -> res.backendNodeId
+        }
         withContext(Dispatchers.Main.immediate) { installObservationScript(record) }
         return runDomAction(record, HyObservationScript.selectCall(nodeKey, command.selector, command.value))
     }
@@ -334,7 +397,10 @@ class HyWebViewEngine(
     override suspend fun scroll(command: HyBrowserCommand.Scroll): HyBrowserActionResult<String> {
         val record = resolveTab(command.tabId)
             ?: return HyBrowserActionResult.failure(backendKind, HyBrowserErrors.notFound("No active browser tab"))
-        val nodeKey = resolveBackendNodeId(record, command.ref)
+        val nodeKey = when (val res = HyRefValidator.resolve(record.stableRefs, command.ref, command.selector, requireTarget = false)) {
+            is HyRefValidator.Resolution.Invalid -> return HyBrowserActionResult.failure(backendKind, res.problem)
+            is HyRefValidator.Resolution.Resolved -> res.backendNodeId
+        }
         withContext(Dispatchers.Main.immediate) { installObservationScript(record) }
         return runDomAction(
             record,
@@ -345,6 +411,7 @@ class HyWebViewEngine(
     override suspend fun waitFor(command: HyBrowserCommand.WaitFor): HyBrowserActionResult<String> {
         val record = resolveTab(command.tabId)
             ?: return HyBrowserActionResult.failure(backendKind, HyBrowserErrors.notFound("No active browser tab"))
+        guardHumanTakeover(record)?.let { return it }
         val condition = command.condition
         if (condition.selector.isNullOrBlank() && condition.text.isNullOrBlank() && condition.urlContains.isNullOrBlank()) {
             return HyBrowserActionResult.failure(
@@ -355,11 +422,32 @@ class HyWebViewEngine(
         val deadline = System.currentTimeMillis() + condition.clampedTimeoutMs
         val pollMs = condition.clampedPollMs
         while (System.currentTimeMillis() <= deadline) {
+            currentCoroutineContext().ensureActive()
+            if (record.destroyed) {
+                return HyBrowserActionResult.failure(backendKind, HyBrowserErrors.notFound("Tab disposed"))
+            }
             withContext(Dispatchers.Main.immediate) { installObservationScript(record) }
             val matchedRaw = evaluateJsRaw(record.webView, HyObservationScript.waitConditionCall(condition))
             val matched = decodeJsString(matchedRaw)?.equals("true", ignoreCase = true) == true
             if (matched) {
                 return HyBrowserActionResult.success(backendKind, "matched", summary = "Wait condition satisfied")
+            }
+            val gateRaw = evaluateJsRaw(record.webView, HyObservationScript.detectGateCall())
+            val gateObj = gateRaw?.let(::parseJsonResultObject)
+            val gateReason = gateObj?.let { HyNeedsYouReason.fromWireName(it.optString("reason")) }
+            if (gateReason != null) {
+                val event = promoteToHeadedAndNotify(
+                    record = record,
+                    url = record.url,
+                    title = record.title,
+                    reason = gateReason,
+                    indicator = gateObj.optString("indicator"),
+                )
+                return HyBrowserActionResult.failure(
+                    backend = backendKind,
+                    problem = HyBrowserErrors.needsYou(gateReason, "Paused for manual user takeover (${gateReason.wireName})"),
+                    needsYou = event,
+                )
             }
             delay(pollMs)
         }
@@ -372,11 +460,13 @@ class HyWebViewEngine(
     override suspend fun evalJs(command: HyBrowserCommand.EvalJs): HyBrowserActionResult<String> {
         val record = resolveTab(command.tabId)
             ?: return HyBrowserActionResult.failure(backendKind, HyBrowserErrors.notFound("No active browser tab"))
-        if (command.script.isBlank()) {
-            return HyBrowserActionResult.failure(backendKind, HyBrowserErrors.invalidArgument("Script must not be blank"))
+        val denied = HyEvalJsPolicy.validate(command.script, allowEvalJs)
+        if (denied != null) {
+            return HyBrowserActionResult.failure(backendKind, denied)
         }
-        val raw = evaluateJsRaw(record.webView, command.script) ?: "null"
-        val limit = command.maxResultChars.coerceIn(100, 64_000)
+        val raw = evaluateJsRaw(record.webView, command.script)
+            ?: return HyBrowserActionResult.failure(backendKind, HyBrowserErrors.timedOut("eval_js timed out"))
+        val limit = command.maxResultChars.coerceIn(HyEvalJsPolicy.MIN_RESULT_CHARS, HyEvalJsPolicy.MAX_RESULT_CHARS)
         val redacted = HyBrowserErrors.sanitizeMessage(raw, maxLen = limit)
         return HyBrowserActionResult.success(backendKind, redacted)
     }
@@ -493,16 +583,11 @@ class HyWebViewEngine(
 
     private fun resolveTab(requestedId: String?): TabRecord? = synchronized(tabs) {
         val key = requestedId?.takeIf { it.isNotBlank() } ?: activeTabId ?: return null
-        tabs[key]
+        tabs[key]?.takeUnless { it.destroyed }
     }
 
     private fun snapshotTabInfo(tabId: String): HyTabInfo? = synchronized(tabs) {
         _tabsState.value.firstOrNull { it.tabId == tabId }
-    }
-
-    private fun resolveBackendNodeId(record: TabRecord, ref: String?): String? {
-        if (ref.isNullOrBlank()) return null
-        return record.stableRefs.lookupByRef(ref)?.backendNodeId ?: ref
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -519,9 +604,10 @@ class HyWebViewEngine(
             portProvider = { this },
             dispatchScope = scope,
             onNeedsYouDetected = { tabId, url, title, reason, indicator ->
-                val rec = synchronized(tabs) { tabs[tabId] } ?: return@HyBrowserJsBridge
+                val rec = synchronized(tabs) { tabs[tabId]?.takeUnless { it.destroyed } } ?: return@HyBrowserJsBridge
                 promoteToHeadedAndNotify(rec, url, title, reason, indicator)
             },
+            allowEvalJs = allowEvalJs,
         )
         webView.addJavascriptInterface(bridge, HyObservationScript.BRIDGE_NAME)
 
@@ -640,6 +726,8 @@ class HyWebViewEngine(
 
     private fun destroyTabLocked(tabId: String) {
         val rec = tabs.remove(tabId) ?: return
+        rec.destroyed = true
+        rec.bridge.cancelAll()
         rec.pendingPageLoad?.cancel()
         val parent = rec.webView.parent as? ViewGroup
         parent?.removeView(rec.webView)
@@ -650,12 +738,17 @@ class HyWebViewEngine(
 
     private suspend fun evaluateJsRaw(webView: WebView, script: String): String? {
         val deferred = CompletableDeferred<String?>()
-        withContext(Dispatchers.Main.immediate) {
-            webView.evaluateJavascript(script) { value ->
-                deferred.complete(value)
+        return try {
+            withContext(Dispatchers.Main.immediate) {
+                webView.evaluateJavascript(script) { value ->
+                    deferred.complete(value)
+                }
             }
+            withTimeoutOrNull(clampedActionTimeoutMs) { deferred.await() }
+        } catch (ce: CancellationException) {
+            deferred.cancel()
+            throw ce
         }
-        return withTimeoutOrNull(DEFAULT_EVAL_TIMEOUT_MS) { deferred.await() }
     }
 
     private fun parseJsonResultObject(raw: String): JSONObject? {
