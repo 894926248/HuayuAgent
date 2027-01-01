@@ -220,23 +220,37 @@ pub struct EventEnvelope {
 
 ### 3.4 跨介质提交与崩溃恢复协议（JSONL WAL ↔ `redb`）
 
-为防止「`RunCreated + UserMessage` 已刷入 JSONL 但 `redb` `idempotency` 未提交前崩溃」导致重试无法关联或重复创建，强制执行以下两步提交与启动追平门禁：
+为防止「并发同键重复创建两个 `RunId`」、「`RunCreated + UserMessage` 已刷入 JSONL 但 `redb` 未提交前崩溃」或「`redb` 提交失败后 `N+1` 越过 `N` 推进水位」，强制执行 **Step 0 -> Step 1 -> Step 2** 与启动/进程内追平门禁：
 
+0. **Step 0 — Pre-WAL 原子幂等预占（杜绝并发双写 JSONL）**：
+   - 在向 JSONL 追加**任何帧之前**，先于 `redb` `idempotency` 表（联动内存租约通知表，按 `(plane, key_hash)` 互斥）原子执行预占裁决：
+     - **未存在**：原子写入 `InFlight { request_digest, lease_epoch, reserved_ref, expires_at_ms }`，仅赢家获得追加 JSONL 的独占权限；
+     - **同键 + 异摘要（`request_digest` 不同）**：立即确定性拒绝 **`409 IDEMPOTENCY_CONFLICT`**，零 JSONL 写入；
+     - **同键 + 同摘要 + `InFlight`**：禁止再分配新 `RunId` 或再写 JSONL，直接挂起等待原租约提交完成后返回同一结果；
+     - **同键 + 同摘要 + `Committed`**：直接幂等回放已存 `result_ref`，零 JSONL 写入。
+   - `InFlight` 预占全程持有，直至 Step 2 原子升格为 `Committed`，或由崩溃/进程内恢复完成对账（见第 3 条）。
 1. **Step 1 — JSONL WAL 批次先行落盘**：
-   - 同一次变更产生的所有事件（例如 `RunCreated` + `UserMessage` + `TurnPrepared`）归属同一个 `batch_seq`；中间帧标记 `commit_marker = Intermediate`，末帧（`BatchEnd`）标记 `commit_marker = BatchCommit`，变更入口批次携带 `idempotency_key` 与 `request_digest`。
+   - 持有预占租约的变更把全部事件（例如 `RunCreated` + `UserMessage` + `TurnPrepared`）归属同一个单调 `batch_seq`；中间帧标记 `commit_marker = Intermediate`，末帧（`BatchEnd`）标记 `commit_marker = BatchCommit`，并携带 `idempotency_key` 与 `request_digest`。
    - 作用域 Writer 追加整批帧后执行一次 `sync_data()`，确认整批 `crc32` 字节完整落盘。
-2. **Step 2 — `redb` 单事务原子提交（投影 + 水位 + 幂等）**：
-   - 单写者 Actor 在**同一个 `redb::WriteTransaction`** 内原子更新：
-     1. 业务投影表（如 `chats`、`runs`、`items`、`decisions`、`workers`）；
-     2. `event_cursors` 水位（`scope_id -> { stream_incarnation, commit_batch_seq, last_seq, jsonl_offset }`）；
-     3. `idempotency` 裁决记录（`(plane, key_hash) -> Committed { request_digest, commit_batch_seq, result_ref }`）。
-   - 仅当 `tx.commit()` 成功后，`core-rpc` 才向调用方返回成功确认并向 `EventStreamListener` 推送该批事件。
-3. **启动追平门禁（Startup Replay Gate）**：
-   - 进程启动执行 `OpenExisting` 后、**开放任何业务 RPC 前**，必须完成全部作用域的 WAL 追平扫描：
+2. **Step 2 — `redb` 单事务原子提交与严格前驱不变量**：
+   - 单写者 Actor 在**同一个 `redb::WriteTransaction`** 内执行以下原子校验与更新：
+     1. **严格单调前驱断言**：读取当前作用域水位（空作用域初始 `commit_batch_seq = 0`），强制校验 **`incoming.batch_seq == current_watermark.commit_batch_seq + 1`**；若出现跳号（`> +1`）或重复/回退（`<= current`），**立即中止事务且严禁推进水位**；
+     2. 业务投影表更新（如 `chats`、`runs`、`items`、`decisions`、`workers`）；
+     3. `event_cursors` 水位推进（`scope_id -> { stream_incarnation, commit_batch_seq = incoming.batch_seq, last_seq, jsonl_offset }`）；
+     4. `idempotency` 裁决升格（`(plane, key_hash)` 由 `InFlight` 原子转为 `Committed { request_digest, commit_batch_seq, result_ref }`）。
+   - **进程存活期间的提交失败冻结**：若 Step 1 已刷盘批次 `N` 而 Step 2 `tx.commit()` 失败且进程未退出，立即将该 `scope_id` 标记为 **`ScopeHealth::Frozen`（Recovering）**，对后续一切新写入（含并发 `N+1`）立即返回可重试 **`503 SCOPE_RECOVERING`**，直至进程内或重启后的顺序追平成功投影批次 `N` 并清除缺口。
+   - 仅当 `tx.commit()` 成功后，`core-rpc` 才向调用方返回成功确认、唤醒 Step 0 的同键等待者，并向 `EventStreamListener` 推送该批事件。
+3. **启动与进程内追平门禁（Startup / In-Process Replay Gate）**：
+   - 进程启动 `OpenExisting` 后、**开放任何业务 RPC 前**（以及 `Frozen` 作用域执行自愈时），必须完成目标作用域的顺序 WAL 追平扫描：
      - 校验各段尾部 `crc32`，发现半写行或无 `BatchCommit` 结束标记的残批时，将坏尾字节备份至 `.corrupt-tail` 后截断丢弃（视为事务未提交）。
-     - 对比 JSONL 中 `batch_seq > redb.event_cursors.commit_batch_seq` 且末帧含 `commit_marker == BatchCommit` 的完整批次，按 `batch_seq` 升序幂等重放，**每批仍在单一 `WriteTransaction` 内原子补齐投影、水位与 `idempotency` 记录**。
+     - 对比 JSONL 中 `batch_seq > redb.event_cursors.commit_batch_seq` 且末帧含 `commit_marker == BatchCommit` 的完整批次，严格按 `batch_seq == current_watermark.commit_batch_seq + 1` 逐批升序幂等重放，每批仍在单一 `WriteTransaction` 内原子补齐投影、水位与 `idempotency` 记录。
+     - **`InFlight` 预占对账规则**：若 JSONL 中存在对应 `(plane, idempotency_key)` 的已提交批次，**采用首个有效 `BatchCommit` 批次**升格为 `Committed`，拒绝并记录告警一切后续重复或摘要冲突的提交帧；若 JSONL 无对应有效 `BatchCommit`（崩溃发生在 Step 1 刷盘完成前），清理/释放孤立 `InFlight` 租约以允许干净重试。
    - 追平完成前，`core-rpc` 拒绝一切业务读写请求（仅放行诊断态 `system.state`，状态标记 `Recovering`）；若遇到 Schema 不兼容或不可恢复损坏，显式返回 `STORAGE_SCHEMA_MISMATCH` / `STORAGE_CORRUPTED`，严禁静默删库。
-4. **重试确定性保证**：崩溃重启追平完毕后，任何携带原 `idempotency_key` 的重试必然命中 `idempotency` 表——`request_digest` 相同则幂等回放原 `RunId`/结果；摘要不同则确定性返回 `409 IDEMPOTENCY_CONFLICT`。
+4. **重试确定性与 DST 故障注入契约**：
+   - 重试必然命中 `idempotency` 表：`request_digest` 相同则回放原 `RunId`/结果；摘要不同确定性返回 `409 IDEMPOTENCY_CONFLICT`。
+   - `huayu-agent-storage` 必须内置以下两项确定性故障注入测试（DST）：
+     1. **Gap/Freeze DST**：批次 `N` 完成 WAL `sync_data()` 后注入 `redb` `tx.commit()` 失败 -> 验证作用域进入 `Frozen` -> 并发请求 `N+1` 被拒（`503 SCOPE_RECOVERING`，水位仍停留在 `N-1`）-> 触发追平后按序重放 `N` 再 `N+1`，零缺口零双投影；
+     2. **Concurrent Idempotency + Post-WAL Crash DST**：两路并发提交相同 `(plane, idempotency_key, request_digest)` -> 验证仅一路赢得 `InFlight` 预占并向 JSONL 写入单一 `RunId`，另一路等待并返回同一 `RunId`（异参变体返回 `409` 且零 WAL 写入）；另注入「`InFlight` 已落 `redb` + 批次 `N` 已 `BatchCommit` 落 JSONL 后崩溃」-> 验证恢复采纳首个有效 `BatchCommit` 升格 `Committed` 并拒绝重复冲突提交。
 
 ---
 
@@ -304,6 +318,7 @@ pub struct EventEnvelope {
 | `STORAGE_SCHEMA_MISMATCH` | 500 | `false` | `redb` Schema 高于当前客户端（禁静默删库） |
 | `STORAGE_CORRUPTED` | 500 | `false` | CRC/校验异常，需显式走备份恢复 |
 | `BRIDGE_UNAVAILABLE` | 503 | `true` | 外部 Shizuku/Termux 未安装或未授权 |
+| `SCOPE_RECOVERING` | 503 | `true` | 作用域处于 `Frozen`/追平状态（拒绝新写直至顺序补齐缺口） |
 | `INTERNAL_ERROR` | 500 | `false` | 未预期内部故障（脱敏返回，禁裸栈） |
 
 ---
@@ -393,7 +408,7 @@ impl HuayuAgentEngine {
 | :--- | :--- | :--- | :--- | :--- |
 | **W1-A 根 Workspace 与 CI 门禁** | `Cargo.toml`, `deny.toml`, `scripts/ci/*` | 无 | `check_no_sqlite.py` / `check_no_gpl.py` / `check_dag_boundaries.py` 自测 exit 0 | `Helium` |
 | **W1-B L0 共享契约脊柱** | `crates/types/*`, `crates/events/*`, `crates/ports/*` | W1-A | `#![forbid(unsafe_code)]` 编译通过 + 穷尽状态机单测（含 `Running->Completed`、`Streaming->Completed`、`Failed`、`Cancelled` 直达边）+ `ProblemDetails` 脱敏/禁 426 单测 | `6.3 med` 内核 |
-| **W1-C `redb` + JSONL 存储引擎** | `crates/storage/*` | W1-B | `OpenExisting` 拒绝未知版本 + **跨介质崩溃恢复单测（WAL `BatchCommit` 已刷盘而 `redb` 未提交重启追平后，同 `idempotency_key` 确定性回放原 `RunId`、异参报 `409`、半批无 `BatchCommit` 截断丢弃、追平前拒收业务 RPC）** + 零 SQLite 扫描 | `6.3 med` 内核 |
+| **W1-C `redb` + JSONL 存储引擎** | `crates/storage/*` | W1-B | `OpenExisting` 拒绝未知版本 + **DST 故障注入必过（① Gap/Freeze：批次 `N` WAL 已刷盘 + `redb` 提交失败 -> 冻结作用域拒收 `N+1` -> 顺序重放 `N` 再 `N+1`；② Concurrent Idempotency + Post-WAL Crash：并发同键仅单 `RunId` 落盘、异参报 `409`、崩溃恢复采纳首个有效 `BatchCommit` 并拒重复冲突）** + 半批无 `BatchCommit` 截断丢弃 + 零 SQLite 扫描 | `6.3 med` 内核 |
 | **W1-D Android 骨架、`design-dawn` 与 `core-bridge` 契约桩** | `android/settings.gradle.kts`, `android/build.gradle.kts`, `android/design-dawn/*`, `android/core-bridge/build.gradle.kts`, `android/core-bridge/src/main/kotlin/com/huayu/agent/bridge/contracts/*` | 无 | `compileDebugKotlin` exit 0（零 `.so` 依赖）+ `check_no_sqlite.py` Android 范围通过 + 双语资源基线 | `Helium` 并行 |
 
 ### Wave 2：6 大领域核与 L2 适配器（高并发横向展开）

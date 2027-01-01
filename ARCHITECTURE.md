@@ -150,7 +150,7 @@ sequenceDiagram
 ## 5. 系统不变量（Invariants）
 
 1. **零 SQLite 与零 WorkManager**：全仓源码、锁文件、Gradle 依赖与运行时快照零 SQLite、零 Room、零 WorkManager；`redb` + JSONL 为唯一持久层。
-2. **EventSeq 严格单调、跨介质原子追平 & `InBatch < BatchEnd` 全序**：同一作用域内的 JSONL 追加日志经 `batch_seq` / `commit_marker`（`BatchCommit`）/ `idempotency_key` / `request_digest` 先行 `sync_data()` 落盘，再于单个 `redb::WriteTransaction` 内原子更新投影、水位与 `idempotency` 记录。重启开放业务 RPC 前必须通过追平门禁：半批无 `BatchCommit` 截断丢弃，已落盘未投影完整批按序幂等重放，保证重试确定性回放或报 `409 IDEMPOTENCY_CONFLICT`。
+2. **EventSeq 严格单调、Pre-WAL 幂等预占 & 严格前驱追平不变量**：写请求追加 JSONL 前必须先原子预占 `(plane, key_hash)` 为 `InFlight`（同键异参报 `409`、同键同参等待原租约，杜绝双写两个 `RunId`）。JSONL WAL 经 `batch_seq` / `BatchCommit` / `idempotency_key` / `request_digest` 先 `sync_data()`，再在单个 `redb::WriteTransaction` 内断言 `incoming.batch_seq == current_watermark + 1` 并原子更新投影、水位与 `idempotency` 升格。若提交失败则立即冻结该作用域（`503 SCOPE_RECOVERING`），直至启动/进程内按序重放 `N` 再 `N+1` 清除缺口（恢复采纳首个有效 `BatchCommit` 并拒重复冲突）。
 3. **`OpenExisting` 防静默毁库**：常规启动打开 `redb` 仅使用 `OpenExisting`；版本不兼容或文件损坏时返回结构化 `ProblemDetails` 触发显式恢复流程，严禁静默删库重建。
 4. **确定性 4xx 零重试**：模型或 MCP 返回 `400 / 401 / 403 / 404 / 422` 等确定性客户端错误时立即终止重试并上报可理解动作指引；仅对网络抖动、`429`（遵循 `Retry-After`）与 `5xx` 执行有限指数退避。
 5. **零跨 `.await` 持同步锁 & 零全局大锁**：禁止在 `async` 挂起点持有 `std::sync::Mutex` / `RwLock` 或 `redb` 事务句柄；读写分离按域分片或经 actor/channel 串行化。
