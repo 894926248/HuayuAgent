@@ -13,6 +13,8 @@ import com.huayu.agent.debugapi.DebugApiHost
 import com.huayu.agent.platform.browser.HyBrowserSessionController
 import com.huayu.agent.platform.browser.HyWebViewEngine
 import com.huayu.agent.platform.exec.HyCliInstaller
+import com.huayu.agent.platform.exec.AvfHyVmRunner
+import com.huayu.agent.platform.exec.HyRuntimeArchiveExtractor
 import com.huayu.agent.platform.exec.HyExecRouter
 import com.huayu.agent.platform.exec.HyExtBridgeBackend
 import com.huayu.agent.platform.exec.HyRuntimeInstaller
@@ -98,11 +100,15 @@ class HuayuAgentApplication : Application(), DebugApiHost {
             grantStore = SharedPreferencesHyzukuGrantStore(this),
         )
         vivoKeepAliveGuide = VivoKeepAliveGuide(this)
+        val installDir = File(noBackupFilesDir, HYRUNTIME_INSTALL_DIR)
+        hyRuntimeInstaller = HyRuntimeInstaller(installDir)
+        val extractor = HyRuntimeArchiveExtractor(installDir)
+        val avfRunner = AvfHyVmRunner(this, hyRuntimeInstaller, extractor)
         execRouter = HyExecRouter(
             backends = listOf(
                 HyShellBackend(this),
                 HySandboxBackend(),
-                HyVmBackend(this),
+                HyVmBackend(this, vmRunner = avfRunner),
                 HyExtBridgeBackend(),
             ),
         )
@@ -111,10 +117,7 @@ class HuayuAgentApplication : Application(), DebugApiHost {
             router = execRouter,
             metadataDir = File(filesDir, HY_CLI_METADATA_DIR),
         )
-        hyRuntimeInstaller = HyRuntimeInstaller(
-            installDir = File(noBackupFilesDir, HYRUNTIME_INSTALL_DIR),
-        )
-        seedBundledHyRuntimeIfNeeded()
+        seedBundledHyRuntimeIfNeeded(extractor)
         browserEngine = HyWebViewEngine(this)
         browserController = HyBrowserSessionController(
             webViewEngine = browserEngine,
@@ -129,10 +132,13 @@ class HuayuAgentApplication : Application(), DebugApiHost {
      * `noBackupFilesDir/hyruntime` on first launch, verifying SHA-256 against `manifest.json`.
      * Zero network required; `HyRuntimeInstaller` remains available for future upgrades.
      */
-    private fun seedBundledHyRuntimeIfNeeded() {
-        if (hyRuntimeInstaller.loadInstalledMetadata() != null) return
+    private fun seedBundledHyRuntimeIfNeeded(extractor: HyRuntimeArchiveExtractor) {
         Thread({
             runCatching {
+                hyRuntimeInstaller.loadInstalledMetadata()?.let { installed ->
+                    extractor.extract(hyRuntimeInstaller, installed)
+                    return@runCatching
+                }
                 val manifestRaw = assets.open("$BUNDLED_HYRUNTIME_ASSET_DIR/manifest.json")
                     .bufferedReader(Charsets.UTF_8).use { it.readText() }
                 val m = JSONObject(manifestRaw)
@@ -146,7 +152,6 @@ class HuayuAgentApplication : Application(), DebugApiHost {
 
                 val targetDir = File(noBackupFilesDir, HYRUNTIME_INSTALL_DIR).apply { mkdirs() }
                 val targetFile = File(targetDir, relPath)
-                if (targetFile.isFile && targetFile.length() == expectedSize) return@runCatching
 
                 val tmpFile = File(targetDir, "$relPath.seed.tmp")
                 val digest = MessageDigest.getInstance("SHA-256")
@@ -164,7 +169,7 @@ class HuayuAgentApplication : Application(), DebugApiHost {
                 val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
                 if (actualSha != expectedSha || tmpFile.length() != expectedSize) {
                     tmpFile.delete()
-                    return@runCatching
+                    error("Bundled HyRuntime verification failed")
                 }
                 targetFile.parentFile?.mkdirs()
                 if (!tmpFile.renameTo(targetFile)) {
@@ -187,6 +192,9 @@ class HuayuAgentApplication : Application(), DebugApiHost {
                     },
                     Charsets.UTF_8,
                 )
+                extractor.extract(hyRuntimeInstaller, checkNotNull(hyRuntimeInstaller.loadInstalledMetadata()))
+            }.onFailure {
+                android.util.Log.e("HyRuntime", "Bundled runtime seed failed: ${it.javaClass.simpleName}")
             }
         }, "hyruntime-bundled-seed").apply { isDaemon = true; start() }
     }
