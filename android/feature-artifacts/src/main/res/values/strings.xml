@@ -1,21 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="artifacts_title">Artifacts</string>
-    <string name="artifacts_subtitle">Local Markdown, Code, Diff &amp; Image previews</string>
+    <string name="artifacts_title">Files</string>
+    <string name="artifacts_search_placeholder">Search files</string>
     <string name="artifacts_filter_all">All</string>
-    <string name="artifacts_filter_markdown">Markdown</string>
+    <string name="artifacts_filter_markdown">Docs</string>
     <string name="artifacts_filter_code">Code</string>
     <string name="artifacts_filter_diff">Diff</string>
-    <string name="artifacts_filter_image">Image</string>
+    <string name="artifacts_filter_image">Images</string>
+    <string name="artifacts_kind_markdown">Document</string>
+    <string name="artifacts_kind_code">Code</string>
+    <string name="artifacts_kind_diff">Diff</string>
+    <string name="artifacts_kind_image">Image</string>
+    <string name="artifacts_type_size">%1$s · %2$s</string>
+    <string name="artifacts_action_more">More actions</string>
     <string name="artifacts_action_preview">Preview</string>
     <string name="artifacts_action_export">Export</string>
     <string name="artifacts_action_delete">Delete</string>
-    <string name="artifacts_exported_notice">Export queued via SAF: %1$s</string>
-    <string name="artifacts_unsafe_path">Unsafe path rejected.</string>
-    <string name="artifacts_delete_title">Delete artifact?</string>
-    <string name="artifacts_delete_body">Removes %1$s from the local artifact index.</string>
+    <string name="artifacts_action_dismiss">Dismiss</string>
+    <string name="artifacts_action_clear_filters">Clear filters</string>
+    <string name="artifacts_exported_notice">Export requested: %1$s</string>
+    <string name="artifacts_unsafe_path">This file path cannot be opened.</string>
+    <string name="artifacts_delete_title">Delete file?</string>
+    <string name="artifacts_delete_body">Remove %1$s from your library?</string>
     <string name="artifacts_delete_confirm">Delete</string>
-    <string name="artifacts_image_meta">Local image preview (%1$s)</string>
-    <string name="artifacts_size_sha">%1$s · sha256:%2$s</string>
-    <string name="artifacts_empty">No artifacts match this filter.</string>
+    <string name="artifacts_image_meta">Image preview (%1$s)</string>
+    <string name="artifacts_details_header">File details</string>
+    <string name="artifacts_meta_path">Full path</string>
+    <string name="artifacts_meta_sha">SHA-256</string>
+    <string name="artifacts_empty_title">No files yet</string>
+    <string name="artifacts_empty_subtitle">Generated documents, code, diffs, and images will appear here.</string>
+    <string name="artifacts_empty_filtered_title">No matching files</string>
+    <string name="artifacts_empty_filtered_subtitle">Try a different keyword or switch category tabs.</string>
 </resources>

@@ -1,6 +1,5 @@
 package com.huayu.agent.feature.artifacts
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -8,26 +7,32 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Difference
 import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,6 +46,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.huayu.agent.bridge.contracts.AuthzPlane
@@ -50,12 +57,21 @@ import com.huayu.agent.design.DawnActionButton
 import com.huayu.agent.design.DawnBottomSheet
 import com.huayu.agent.design.DawnCorners
 import com.huayu.agent.design.DawnDialog
-import com.huayu.agent.design.DawnIconBadge
+import com.huayu.agent.design.DawnDropdownDivider
+import com.huayu.agent.design.DawnDropdownMenu
+import com.huayu.agent.design.DawnDropdownMenuItem
+import com.huayu.agent.design.DawnEmptyState
+import com.huayu.agent.design.DawnFileBadgeIcon
+import com.huayu.agent.design.DawnFileKind
+import com.huayu.agent.design.DawnGhostButton
+import com.huayu.agent.design.DawnGroupDivider
 import com.huayu.agent.design.DawnInlineErrorBanner
 import com.huayu.agent.design.DawnPalette
-import com.huayu.agent.design.DawnSegmentedControl
+import com.huayu.agent.design.DawnSearchPill
+import com.huayu.agent.design.DawnSectionGroup
+import com.huayu.agent.design.DawnSpacing
 import com.huayu.agent.design.DawnTextStyles
-import com.huayu.agent.design.DawnTopBarIconSlot
+import com.huayu.agent.design.DawnUnderlineTabs
 import java.util.UUID
 import kotlinx.coroutines.launch
 
@@ -88,6 +104,16 @@ data class ArtifactIndexItem(
 private fun isNormalizedRelPath(raw: String): Boolean {
     if (raw.isBlank() || raw.startsWith('/') || raw.startsWith('\\') || raw.contains('\u0000')) return false
     return raw.replace('\\', '/').split('/').none { it == ".." || it.isEmpty() }
+}
+
+private fun escapeJson(raw: String): String =
+    raw.replace("\\", "\\\\").replace("\"", "\\\"")
+
+private fun ArtifactKind.toDawnFileKind(): DawnFileKind = when (this) {
+    ArtifactKind.Markdown -> DawnFileKind.MD
+    ArtifactKind.Code -> DawnFileKind.CODE
+    ArtifactKind.Diff -> DawnFileKind.DIFF
+    ArtifactKind.Image -> DawnFileKind.IMG
 }
 
 private fun defaultArtifacts(): List<ArtifactIndexItem> = listOf(
@@ -130,7 +156,9 @@ private fun defaultArtifacts(): List<ArtifactIndexItem> = listOf(
 )
 
 /**
- * Artifact index screen supporting local Markdown / Code / Diff / Image previews and SAF export.
+ * WorkBuddy-mobile-aligned artifact library screen with search pill, underline tabs,
+ * borderless file rows, overflow menu, and detail preview bottom sheet.
+ * The top bar is rendered uniformly by the host shell (`DawnPageTopBar`).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -140,6 +168,7 @@ fun ArtifactsScreen(
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
+    var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(ArtifactFilter.All) }
     var items by remember { mutableStateOf(defaultArtifacts()) }
     var previewing by remember { mutableStateOf<ArtifactIndexItem?>(null) }
@@ -156,41 +185,89 @@ fun ArtifactsScreen(
     val labelDiff = stringResource(R.string.artifacts_filter_diff)
     val labelImg = stringResource(R.string.artifacts_filter_image)
 
-    val filtered = items.filter { item ->
-        when (filter) {
-            ArtifactFilter.All -> true
-            ArtifactFilter.Markdown -> item.kind == ArtifactKind.Markdown
-            ArtifactFilter.Code -> item.kind == ArtifactKind.Code
-            ArtifactFilter.Diff -> item.kind == ArtifactKind.Diff
-            ArtifactFilter.Image -> item.kind == ArtifactKind.Image
+    val kindLabelMd = stringResource(R.string.artifacts_kind_markdown)
+    val kindLabelCode = stringResource(R.string.artifacts_kind_code)
+    val kindLabelDiff = stringResource(R.string.artifacts_kind_diff)
+    val kindLabelImg = stringResource(R.string.artifacts_kind_image)
+
+    fun kindLabelOf(kind: ArtifactKind): String = when (kind) {
+        ArtifactKind.Markdown -> kindLabelMd
+        ArtifactKind.Code -> kindLabelCode
+        ArtifactKind.Diff -> kindLabelDiff
+        ArtifactKind.Image -> kindLabelImg
+    }
+
+    fun openPreview(art: ArtifactIndexItem) {
+        if (!isNormalizedRelPath(art.relPath)) {
+            errorMsg = unsafePathMsg
+        } else {
+            errorMsg = null
+            previewing = art
         }
     }
+
+    fun triggerExport(art: ArtifactIndexItem) {
+        if (!isNormalizedRelPath(art.relPath)) {
+            errorMsg = unsafePathMsg
+            return
+        }
+        errorMsg = null
+        onExportArtifact(art)
+        bannerMsg = String.format(exportNoticeTemplate, art.name)
+        scope.launch {
+            rpcClient?.call(
+                CoreRpcRequest(
+                    requestId = "exp_${UUID.randomUUID()}",
+                    plane = AuthzPlane.Data,
+                    method = "artifact.export",
+                    idempotencyKey = "idem-exp-${art.id}-${System.currentTimeMillis()}",
+                    paramsJson = """{"artifactId":"${escapeJson(art.id)}","relPath":"${escapeJson(art.relPath)}"}""",
+                ),
+            )
+        }
+    }
+
+    val normalizedQuery = query.trim()
+    val filtered = remember(items, filter, normalizedQuery) {
+        items.filter { item ->
+            val matchesFilter = when (filter) {
+                ArtifactFilter.All -> true
+                ArtifactFilter.Markdown -> item.kind == ArtifactKind.Markdown
+                ArtifactFilter.Code -> item.kind == ArtifactKind.Code
+                ArtifactFilter.Diff -> item.kind == ArtifactKind.Diff
+                ArtifactFilter.Image -> item.kind == ArtifactKind.Image
+            }
+            val matchesQuery = normalizedQuery.isEmpty() ||
+                item.name.contains(normalizedQuery, ignoreCase = true) ||
+                item.relPath.contains(normalizedQuery, ignoreCase = true)
+            matchesFilter && matchesQuery
+        }
+    }
+    val hasActiveFilter = filter != ArtifactFilter.All || normalizedQuery.isNotEmpty()
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(DawnPalette.current().surfaceLayer1)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .background(DawnPalette.bgSurface()),
     ) {
-        Column {
-            Text(
-                text = stringResource(R.string.artifacts_title),
-                style = DawnTextStyles.appBarTitle,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = stringResource(R.string.artifacts_subtitle),
-                style = DawnTextStyles.caption,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        DawnSearchPill(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = stringResource(R.string.artifacts_search_placeholder),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            modifier = Modifier.padding(
+                start = DawnSpacing.screenH,
+                end = DawnSpacing.screenH,
+                top = DawnSpacing.sm,
+                bottom = DawnSpacing.xs,
+            ),
+        )
 
-        DawnSegmentedControl(
-            options = ArtifactFilter.entries,
+        DawnUnderlineTabs(
+            tabs = ArtifactFilter.entries,
             selected = filter,
-            labelOf = { f ->
-                when (f) {
+            labelOf = { tab ->
+                when (tab) {
                     ArtifactFilter.All -> labelAll
                     ArtifactFilter.Markdown -> labelMd
                     ArtifactFilter.Code -> labelCode
@@ -201,122 +278,128 @@ fun ArtifactsScreen(
             onSelect = { filter = it },
         )
 
-        DawnInlineErrorBanner(message = errorMsg, onDismiss = { errorMsg = null })
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = DawnPalette.subtleDivider(),
+        )
+
+        if (!errorMsg.isNullOrBlank()) {
+            DawnInlineErrorBanner(
+                message = errorMsg,
+                onDismiss = { errorMsg = null },
+                modifier = Modifier.padding(
+                    start = DawnSpacing.screenH,
+                    end = DawnSpacing.screenH,
+                    top = DawnSpacing.sm,
+                ),
+            )
+        }
+
         if (!bannerMsg.isNullOrBlank()) {
             Surface(
                 color = DawnPalette.successSoft(),
                 shape = RoundedCornerShape(DawnCorners.banner),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        start = DawnSpacing.screenH,
+                        end = DawnSpacing.screenH,
+                        top = DawnSpacing.sm,
+                    ),
             ) {
-                Text(
-                    text = bannerMsg.orEmpty(),
-                    style = DawnTextStyles.inlineBanner,
-                    color = DawnPalette.success(),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = bannerMsg.orEmpty(),
+                        style = DawnTextStyles.inlineBanner,
+                        color = DawnPalette.success(),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button) { bannerMsg = null },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = stringResource(R.string.artifacts_action_dismiss),
+                            tint = DawnPalette.success(),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
             }
         }
 
         if (filtered.isEmpty()) {
             Box(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = stringResource(R.string.artifacts_empty),
-                    style = DawnTextStyles.body,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                DawnEmptyState(
+                    icon = Icons.Outlined.FolderOpen,
+                    title = stringResource(
+                        if (hasActiveFilter) {
+                            R.string.artifacts_empty_filtered_title
+                        } else {
+                            R.string.artifacts_empty_title
+                        },
+                    ),
+                    subtitle = stringResource(
+                        if (hasActiveFilter) {
+                            R.string.artifacts_empty_filtered_subtitle
+                        } else {
+                            R.string.artifacts_empty_subtitle
+                        },
+                    ),
+                    content = if (hasActiveFilter) {
+                        {
+                            DawnGhostButton(
+                                text = stringResource(R.string.artifacts_action_clear_filters),
+                                onClick = {
+                                    query = ""
+                                    filter = ArtifactFilter.All
+                                },
+                            )
+                        }
+                    } else {
+                        null
+                    },
                 )
             }
         } else {
             LazyColumn(
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(vertical = 2.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(top = DawnSpacing.xs, bottom = DawnSpacing.lg),
             ) {
-                items(filtered, key = { it.id }) { art ->
-                    Surface(
-                        color = DawnPalette.cardBg(),
-                        shape = RoundedCornerShape(DawnCorners.card),
-                        border = BorderStroke(0.75.dp, DawnPalette.hairline()),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(DawnCorners.card))
-                            .clickable {
-                                if (!isNormalizedRelPath(art.relPath)) {
-                                    errorMsg = unsafePathMsg
-                                } else {
-                                    errorMsg = null
-                                    previewing = art
-                                }
-                            },
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            DawnIconBadge(
-                                icon = when (art.kind) {
-                                    ArtifactKind.Markdown -> Icons.Outlined.Description
-                                    ArtifactKind.Code -> Icons.Outlined.Code
-                                    ArtifactKind.Diff -> Icons.Outlined.Difference
-                                    ArtifactKind.Image -> Icons.Outlined.Image
-                                },
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = art.name,
-                                    style = DawnTextStyles.controlLabel,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = art.relPath,
-                                    style = DawnTextStyles.mono,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = stringResource(R.string.artifacts_size_sha, art.sizeLabel, art.sha256Short),
-                                    style = DawnTextStyles.fieldLabel,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            DawnTopBarIconSlot(
-                                icon = Icons.Outlined.FileDownload,
-                                contentDescription = stringResource(R.string.artifacts_action_export),
-                                onClick = {
-                                    if (!isNormalizedRelPath(art.relPath)) {
-                                        errorMsg = unsafePathMsg
-                                        return@DawnTopBarIconSlot
-                                    }
-                                    onExportArtifact(art)
-                                    bannerMsg = String.format(exportNoticeTemplate, art.name)
-                                    scope.launch {
-                                        rpcClient?.call(
-                                            CoreRpcRequest(
-                                                requestId = "exp_${UUID.randomUUID()}",
-                                                plane = AuthzPlane.Data,
-                                                method = "artifact.export",
-                                                idempotencyKey = "idem-exp-${art.id}-${System.currentTimeMillis()}",
-                                                paramsJson = """{"artifactId":"${art.id}","relPath":"${art.relPath}"}""",
-                                            ),
-                                        )
-                                    }
-                                },
-                            )
-                            DawnTopBarIconSlot(
-                                icon = Icons.Outlined.DeleteOutline,
-                                contentDescription = stringResource(R.string.artifacts_action_delete),
-                                tint = DawnPalette.errorFg(),
-                                onClick = { pendingDelete = art },
-                            )
-                        }
+                itemsIndexed(filtered, key = { _, art -> art.id }) { index, art ->
+                    ArtifactLibraryRow(
+                        item = art,
+                        metaText = stringResource(
+                            R.string.artifacts_type_size,
+                            kindLabelOf(art.kind),
+                            art.sizeLabel,
+                        ),
+                        onClick = { openPreview(art) },
+                        onPreview = { openPreview(art) },
+                        onExport = { triggerExport(art) },
+                        onDelete = { pendingDelete = art },
+                    )
+                    if (index < filtered.lastIndex) {
+                        DawnGroupDivider(startIndent = 68.dp)
                     }
                 }
             }
@@ -324,117 +407,15 @@ fun ArtifactsScreen(
     }
 
     previewing?.let { art ->
-        DawnBottomSheet(
-            onDismissRequest = { previewing = null },
-            title = art.name,
-            subtitle = art.relPath,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                when (art.kind) {
-                    ArtifactKind.Markdown -> {
-                        Surface(
-                            color = DawnPalette.cardBg(),
-                            shape = RoundedCornerShape(DawnCorners.control),
-                            border = BorderStroke(0.75.dp, DawnPalette.hairline()),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                text = art.previewBody,
-                                style = DawnTextStyles.body,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(12.dp),
-                            )
-                        }
-                    }
-
-                    ArtifactKind.Code -> {
-                        Surface(
-                            color = DawnPalette.trackBg(),
-                            shape = RoundedCornerShape(DawnCorners.control),
-                            border = BorderStroke(0.75.dp, DawnPalette.hairline()),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                text = art.previewBody,
-                                style = DawnTextStyles.mono,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(12.dp),
-                            )
-                        }
-                    }
-
-                    ArtifactKind.Diff -> {
-                        Surface(
-                            color = DawnPalette.trackBg(),
-                            shape = RoundedCornerShape(DawnCorners.control),
-                            border = BorderStroke(0.75.dp, DawnPalette.hairline()),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                art.previewBody.lines().forEach { line ->
-                                    val lineColor = when {
-                                        line.startsWith("+") -> DawnPalette.success()
-                                        line.startsWith("-") -> DawnPalette.errorFg()
-                                        line.startsWith("@@") -> DawnPalette.accent()
-                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
-                                    Text(
-                                        text = line,
-                                        style = DawnTextStyles.mono,
-                                        color = lineColor,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    ArtifactKind.Image -> {
-                        Surface(
-                            color = DawnPalette.trackBg(),
-                            shape = RoundedCornerShape(DawnCorners.card),
-                            border = BorderStroke(0.75.dp, DawnPalette.hairline()),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(160.dp),
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxSize(),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Image,
-                                    contentDescription = null,
-                                    tint = DawnPalette.accent(),
-                                    modifier = Modifier.size(34.dp),
-                                )
-                                Text(
-                                    text = stringResource(R.string.artifacts_image_meta, art.previewBody),
-                                    style = DawnTextStyles.caption,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-                DawnActionButton(
-                    text = stringResource(R.string.artifacts_action_export),
-                    icon = Icons.Outlined.FileDownload,
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = {
-                        onExportArtifact(art)
-                        bannerMsg = String.format(exportNoticeTemplate, art.name)
-                        previewing = null
-                    },
-                )
-            }
-        }
+        ArtifactPreviewSheet(
+            item = art,
+            kindLabel = kindLabelOf(art.kind),
+            onDismiss = { previewing = null },
+            onExport = {
+                triggerExport(art)
+                previewing = null
+            },
+        )
     }
 
     pendingDelete?.let { target ->
@@ -445,6 +426,9 @@ fun ArtifactsScreen(
             destructive = true,
             onConfirm = {
                 items = items.filterNot { it.id == target.id }
+                if (previewing?.id == target.id) {
+                    previewing = null
+                }
                 scope.launch {
                     rpcClient?.call(
                         CoreRpcRequest(
@@ -452,7 +436,7 @@ fun ArtifactsScreen(
                             plane = AuthzPlane.Data,
                             method = "artifact.delete",
                             idempotencyKey = "idem-del-${target.id}",
-                            paramsJson = """{"artifactId":"${target.id}"}""",
+                            paramsJson = """{"artifactId":"${escapeJson(target.id)}"}""",
                         ),
                     )
                 }
@@ -462,8 +446,264 @@ fun ArtifactsScreen(
             Text(
                 text = stringResource(R.string.artifacts_delete_body, target.name),
                 style = DawnTextStyles.body,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = DawnPalette.textSecondary(),
             )
         }
+    }
+}
+
+@Composable
+private fun ArtifactLibraryRow(
+    item: ArtifactIndexItem,
+    metaText: String,
+    onClick: () -> Unit,
+    onPreview: () -> Unit,
+    onExport: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = DawnSpacing.screenH, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        DawnFileBadgeIcon(
+            kind = item.kind.toDawnFileKind(),
+            size = 40.dp,
+        )
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text(
+                text = item.name,
+                style = DawnTextStyles.rowTitle,
+                color = DawnPalette.textPrimary(),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = metaText,
+                style = DawnTextStyles.captionText,
+                color = DawnPalette.textMuted(),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        Box {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button) { menuExpanded = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.MoreHoriz,
+                    contentDescription = stringResource(R.string.artifacts_action_more),
+                    tint = DawnPalette.textMuted(),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+
+            DawnDropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false },
+            ) {
+                DawnDropdownMenuItem(
+                    text = stringResource(R.string.artifacts_action_preview),
+                    icon = Icons.Outlined.Visibility,
+                    onClick = {
+                        menuExpanded = false
+                        onPreview()
+                    },
+                )
+                DawnDropdownMenuItem(
+                    text = stringResource(R.string.artifacts_action_export),
+                    icon = Icons.Outlined.FileDownload,
+                    onClick = {
+                        menuExpanded = false
+                        onExport()
+                    },
+                )
+                DawnDropdownDivider()
+                DawnDropdownMenuItem(
+                    text = stringResource(R.string.artifacts_action_delete),
+                    icon = Icons.Outlined.DeleteOutline,
+                    destructive = true,
+                    onClick = {
+                        menuExpanded = false
+                        onDelete()
+                    },
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ArtifactPreviewSheet(
+    item: ArtifactIndexItem,
+    kindLabel: String,
+    onDismiss: () -> Unit,
+    onExport: () -> Unit,
+) {
+    DawnBottomSheet(
+        onDismissRequest = onDismiss,
+        title = item.name,
+        subtitle = stringResource(R.string.artifacts_type_size, kindLabel, item.sizeLabel),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = DawnSpacing.screenH, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            when (item.kind) {
+                ArtifactKind.Markdown -> {
+                    Surface(
+                        color = DawnPalette.bgSurface(),
+                        shape = RoundedCornerShape(DawnCorners.tile),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = item.previewBody,
+                            style = DawnTextStyles.bodyText,
+                            color = DawnPalette.textPrimary(),
+                            modifier = Modifier.padding(14.dp),
+                        )
+                    }
+                }
+
+                ArtifactKind.Code -> {
+                    Surface(
+                        color = DawnPalette.bgSurfaceSubtle(),
+                        shape = RoundedCornerShape(DawnCorners.tile),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = item.previewBody,
+                            style = DawnTextStyles.mono,
+                            color = DawnPalette.textPrimary(),
+                            modifier = Modifier.padding(14.dp),
+                        )
+                    }
+                }
+
+                ArtifactKind.Diff -> {
+                    Surface(
+                        color = DawnPalette.bgSurfaceSubtle(),
+                        shape = RoundedCornerShape(DawnCorners.tile),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            item.previewBody.lines().forEach { line ->
+                                val lineColor = when {
+                                    line.startsWith("+") -> DawnPalette.success()
+                                    line.startsWith("-") -> DawnPalette.errorFg()
+                                    line.startsWith("@@") -> DawnPalette.accent()
+                                    else -> DawnPalette.textSecondary()
+                                }
+                                Text(
+                                    text = line,
+                                    style = DawnTextStyles.mono,
+                                    color = lineColor,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                ArtifactKind.Image -> {
+                    Surface(
+                        color = DawnPalette.bgSurfaceSubtle(),
+                        shape = RoundedCornerShape(DawnCorners.card),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(168.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Image,
+                                contentDescription = null,
+                                tint = DawnPalette.accent(),
+                                modifier = Modifier.size(36.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.artifacts_image_meta, item.previewBody),
+                                style = DawnTextStyles.captionText,
+                                color = DawnPalette.textSecondary(),
+                            )
+                        }
+                    }
+                }
+            }
+
+            DawnSectionGroup(
+                header = stringResource(R.string.artifacts_details_header),
+            ) {
+                SelectionContainer {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        ArtifactMetaRow(
+                            label = stringResource(R.string.artifacts_meta_path),
+                            value = item.relPath,
+                        )
+                        DawnGroupDivider()
+                        ArtifactMetaRow(
+                            label = stringResource(R.string.artifacts_meta_sha),
+                            value = item.sha256Short,
+                        )
+                    }
+                }
+            }
+
+            DawnActionButton(
+                text = stringResource(R.string.artifacts_action_export),
+                icon = Icons.Outlined.FileDownload,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onExport,
+            )
+
+            Spacer(modifier = Modifier.height(2.dp))
+        }
+    }
+}
+
+@Composable
+private fun ArtifactMetaRow(
+    label: String,
+    value: String,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = DawnSpacing.lg, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = label,
+            style = DawnTextStyles.fieldLabel,
+            color = DawnPalette.textMuted(),
+        )
+        Text(
+            text = value,
+            style = DawnTextStyles.mono,
+            color = DawnPalette.textPrimary(),
+        )
     }
 }

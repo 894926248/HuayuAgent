@@ -1,21 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="artifacts_title">产物</string>
-    <string name="artifacts_subtitle">本地 Markdown / 代码 / Diff / 图片预览与导出</string>
+    <string name="artifacts_search_placeholder">搜索资料库</string>
     <string name="artifacts_filter_all">全部</string>
-    <string name="artifacts_filter_markdown">Markdown</string>
+    <string name="artifacts_filter_markdown">文档</string>
     <string name="artifacts_filter_code">代码</string>
-    <string name="artifacts_filter_diff">Diff</string>
+    <string name="artifacts_filter_diff">差异</string>
     <string name="artifacts_filter_image">图片</string>
+    <string name="artifacts_kind_markdown">文档</string>
+    <string name="artifacts_kind_code">代码</string>
+    <string name="artifacts_kind_diff">差异</string>
+    <string name="artifacts_kind_image">图片</string>
+    <string name="artifacts_type_size">%1$s · %2$s</string>
+    <string name="artifacts_action_more">更多操作</string>
     <string name="artifacts_action_preview">预览</string>
     <string name="artifacts_action_export">导出</string>
     <string name="artifacts_action_delete">删除</string>
-    <string name="artifacts_exported_notice">已通过 SAF 发起导出：%1$s</string>
-    <string name="artifacts_unsafe_path">已拦截不安全路径。</string>
-    <string name="artifacts_delete_title">确认删除产物？</string>
-    <string name="artifacts_delete_body">将从本地产物索引中移除 %1$s。</string>
+    <string name="artifacts_action_dismiss">关闭</string>
+    <string name="artifacts_action_clear_filters">清除筛选</string>
+    <string name="artifacts_exported_notice">已发起导出：%1$s</string>
+    <string name="artifacts_unsafe_path">无法打开此文件路径。</string>
+    <string name="artifacts_delete_title">确认删除文件？</string>
+    <string name="artifacts_delete_body">将从资料库中移除 %1$s。</string>
     <string name="artifacts_delete_confirm">删除</string>
-    <string name="artifacts_image_meta">本地图片预览（%1$s）</string>
-    <string name="artifacts_size_sha">%1$s · sha256:%2$s</string>
-    <string name="artifacts_empty">当前筛选条件下暂无产物。</string>
+    <string name="artifacts_image_meta">图片预览（%1$s）</string>
+    <string name="artifacts_details_header">文件详情</string>
+    <string name="artifacts_meta_path">完整路径</string>
+    <string name="artifacts_meta_sha">校验摘要 (SHA-256)</string>
+    <string name="artifacts_empty_title">暂无产物</string>
+    <string name="artifacts_empty_subtitle">生成的文档、代码、差异和图片会统一收纳在这里。</string>
+    <string name="artifacts_empty_filtered_title">未找到匹配的产物</string>
+    <string name="artifacts_empty_filtered_subtitle">试试更换关键词或切换上方分类。</string>
 </resources>
