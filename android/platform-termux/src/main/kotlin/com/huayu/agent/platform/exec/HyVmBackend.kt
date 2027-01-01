@@ -1,20 +1,9 @@
 package com.huayu.agent.platform.exec
 
 import android.content.Context
-import android.content.pm.PackageManager
-import android.os.Build
 
 /**
- * Capability probe snapshot for Android native `AVF / pKVM` (`crosvm` + `HyRuntime`).
- */
-data class HyVmCapability(
-    val supported: Boolean,
-    val systemPropertyValue: String,
-    val hasVirtualizationFeature: Boolean,
-)
-
-/**
- * Injectable runner delegate targeting an optional `AVF / pKVM` microVM runtime.
+ * Injectable runner delegate targeting an optional `AVF / pKVM / Gunyah` microVM runtime.
  * Never embeds Ubuntu/proot/QEMU images.
  */
 interface HyVmRunner {
@@ -23,7 +12,8 @@ interface HyVmRunner {
 }
 
 /**
- * `HyVm` backend probing `ro.virtualization.supported` and Android's virtualization feature.
+ * `HyVm` backend probing `ro.virtualization.supported`, `/dev/kvm`, `/dev/gunyah`,
+ * Android SDK level, virtualization system feature, and free storage via [HyVmCapabilityProbe].
  */
 class HyVmBackend(
     private val capabilityProvider: () -> HyVmCapability,
@@ -34,8 +24,14 @@ class HyVmBackend(
     constructor(
         context: Context,
         vmRunner: HyVmRunner? = null,
+        requiredStorageBytes: Long = HyVmCapabilityProbe.DEFAULT_REQUIRED_STORAGE_BYTES,
     ) : this(
-        capabilityProvider = { probeAvfCapability(context.applicationContext) },
+        capabilityProvider = {
+            HyVmCapabilityProbe.probeFromContext(
+                context = context.applicationContext,
+                requiredStorageBytes = requiredStorageBytes,
+            )
+        },
         vmRunner = vmRunner,
     )
 
@@ -44,34 +40,81 @@ class HyVmBackend(
     fun probeCapability(): HyVmCapability = capabilityProvider()
 
     override suspend fun probeStatus(): HyBackendStatus {
-        val capability = probeCapability()
-        if (!capability.supported) {
-            return HyBackendStatus.Unsupported("HYVM_AVF_NOT_SUPPORTED")
-        }
-        return if (vmRunner != null) {
-            HyBackendStatus.Available(
-                version = "hyvm-avf/1",
-                detail = "ro.virtualization.supported=${capability.systemPropertyValue}",
-            )
-        } else {
-            HyBackendStatus.Unavailable("HYVM_RUNTIME_NOT_ATTACHED")
+        return when (val capability = probeCapability()) {
+            is HyVmCapability.Unsupported ->
+                HyBackendStatus.Unsupported(capability.reasonCode)
+
+            is HyVmCapability.InsufficientStorage ->
+                HyBackendStatus.Unavailable(HyVmCapabilityProbe.REASON_INSUFFICIENT_STORAGE)
+
+            is HyVmCapability.SupportedPkvm,
+            is HyVmCapability.SupportedGunyah,
+            is HyVmCapability.SupportedAvfUnknown,
+            -> {
+                if (vmRunner == null) {
+                    HyBackendStatus.Unavailable("HYVM_RUNTIME_NOT_ATTACHED")
+                } else {
+                    val backendTag = when (capability) {
+                        is HyVmCapability.SupportedPkvm -> "pkvm"
+                        is HyVmCapability.SupportedGunyah -> "gunyah"
+                        is HyVmCapability.SupportedAvfUnknown -> "avf-unknown"
+                    }
+                    HyBackendStatus.Available(
+                        version = "hyvm-avf/1",
+                        detail = "backend=$backendTag,sdk=${capability.sdkInt}," +
+                            "prop=${capability.systemPropertyValue}," +
+                            "freeBytes=${capability.availableStorageBytes}",
+                    )
+                }
+            }
         }
     }
 
     override suspend fun execute(request: HyExecRequest): HyExecResult {
         val startMs = clockMs()
-        val capability = probeCapability()
-        if (!capability.supported) {
+        if (containsNulByte(request)) {
             return HyExecResult(
                 backendUsed = kind,
                 exitCode = 126,
                 stdout = "",
-                stderr = "HYVM_AVF_NOT_SUPPORTED",
+                stderr = "HYVM_INVALID_REQUEST",
                 truncated = false,
                 timedOut = false,
-                durationMs = (clockMs() - startMs).coerceAtLeast(0L),
+                durationMs = elapsed(startMs),
             )
         }
+
+        when (val capability = probeCapability()) {
+            is HyVmCapability.Unsupported -> {
+                return HyExecResult(
+                    backendUsed = kind,
+                    exitCode = 126,
+                    stdout = "",
+                    stderr = capability.reasonCode,
+                    truncated = false,
+                    timedOut = false,
+                    durationMs = elapsed(startMs),
+                )
+            }
+
+            is HyVmCapability.InsufficientStorage -> {
+                return HyExecResult(
+                    backendUsed = kind,
+                    exitCode = 126,
+                    stdout = "",
+                    stderr = HyVmCapabilityProbe.REASON_INSUFFICIENT_STORAGE,
+                    truncated = false,
+                    timedOut = false,
+                    durationMs = elapsed(startMs),
+                )
+            }
+
+            is HyVmCapability.SupportedPkvm,
+            is HyVmCapability.SupportedGunyah,
+            is HyVmCapability.SupportedAvfUnknown,
+            -> Unit
+        }
+
         val runner = vmRunner ?: return HyExecResult(
             backendUsed = kind,
             exitCode = 127,
@@ -79,7 +122,7 @@ class HyVmBackend(
             stderr = "HYVM_RUNTIME_NOT_ATTACHED",
             truncated = false,
             timedOut = false,
-            durationMs = (clockMs() - startMs).coerceAtLeast(0L),
+            durationMs = elapsed(startMs),
         )
         return runner.execute(request)
     }
@@ -88,38 +131,26 @@ class HyVmBackend(
         vmRunner?.cancelActive(commandId)
     }
 
+    private fun containsNulByte(request: HyExecRequest): Boolean {
+        if (request.command.contains('\u0000')) return true
+        if (request.workingDir?.contains('\u0000') == true) return true
+        return request.args.any { it.contains('\u0000') }
+    }
+
+    private fun elapsed(startMs: Long): Long = (clockMs() - startMs).coerceAtLeast(0L)
+
     companion object {
-        const val PROP_VIRTUALIZATION_SUPPORTED: String = "ro.virtualization.supported"
-        private const val FEATURE_VIRTUALIZATION_FRAMEWORK: String =
-            "android.software.virtualization_framework"
+        const val PROP_VIRTUALIZATION_SUPPORTED: String =
+            HyVmCapabilityProbe.PROP_VIRTUALIZATION_SUPPORTED
 
         fun probeAvfCapability(
             context: Context,
-            propertyReader: (String) -> String = ::readSystemProperty,
-        ): HyVmCapability {
-            val propValue = runCatching { propertyReader(PROP_VIRTUALIZATION_SUPPORTED) }
-                .getOrDefault("")
-                .trim()
-            val propSupported = propValue.equals("1", ignoreCase = true) ||
-                propValue.equals("true", ignoreCase = true)
-            val hasFeature = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                runCatching {
-                    context.packageManager.hasSystemFeature(FEATURE_VIRTUALIZATION_FRAMEWORK)
-                }.getOrDefault(false)
-            } else {
-                false
-            }
-            return HyVmCapability(
-                supported = propSupported || hasFeature,
-                systemPropertyValue = propValue,
-                hasVirtualizationFeature = hasFeature,
-            )
-        }
-
-        private fun readSystemProperty(key: String): String = runCatching {
-            val cls = Class.forName("android.os.SystemProperties")
-            val method = cls.getMethod("get", String::class.java, String::class.java)
-            (method.invoke(null, key, "") as? String).orEmpty()
-        }.getOrDefault("")
+            propertyReader: (String) -> String = HyVmCapabilityProbe::readSystemProperty,
+            requiredStorageBytes: Long = HyVmCapabilityProbe.DEFAULT_REQUIRED_STORAGE_BYTES,
+        ): HyVmCapability = HyVmCapabilityProbe.probeFromContext(
+            context = context,
+            requiredStorageBytes = requiredStorageBytes,
+            propertyReader = propertyReader,
+        )
     }
 }
