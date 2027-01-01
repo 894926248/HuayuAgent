@@ -50,7 +50,7 @@ HuayuAgent/
 | L1 | `huayu-agent-chat` | `crates/chat` | `types`, `events`, `ports` | 多模型对话编排、上下文裁剪器、推理块与附件模型、Tool Loop、确定性 4xx 零重试策略 |
 | L1 | `huayu-agent-orchestration` | `crates/orchestration` | `types`, `events`, `ports` | `Bot` / `Chat` / `Item` / `Needs you` 多题决策卡、幂等决策引擎 `evaluate_idempotency` |
 | L1 | `huayu-agent-workers` | `crates/workers` | `types`, `events`, `ports` | 异步子代理调度、并发槽位背压、有界邮箱唤醒、父子级联取消树 |
-| L1 | `huayu-agent-automations` | `crates/automations` | `types`, `events`, `ports` | 事件触发 / Cron / `--once` 一次性等待、下次触发推导、退避与去重 |
+| L1 | `huayu-agent-automations` | `crates/automations` | `types`, `events`, `ports` | 事件触发 / Cron / `--once` 一次性等待、双动作载体（通知模型 `NotifyModel` / 挂载定时脚本 `RunScript` / 先脚本后按条件唤醒模型 `ScriptThenNotify`）、下次触发推导、退避与去重 |
 | L1 | `huayu-agent-artifacts` | `crates/artifacts` | `types`, `events`, `ports` | Markdown / 代码 / Diff / 图片 / 导出索引、`NormalizedRelPath` 防越权、清理策略 |
 | L1 | `huayu-agent-skills` | `crates/skills` | `types`, `events`, `ports` | Markdown Skills 剧本解析（Frontmatter + 触发条件）、按需提示词注入（零沙箱） |
 | L2 | `huayu-agent-storage` | `crates/storage` | `types`, `events`, `ports` | `redb`（仅 `OpenExisting`）+ JSONL 追加事件流、CRC 尾恢复、脱敏备份恢复 |
@@ -372,7 +372,7 @@ impl HuayuAgentEngine {
 | `feature-chat` | `design-dawn`, `core-bridge` | 多模型流式对话、推理块折叠、附件选择、Tool Loop 卡片、取消/重试 |
 | `feature-items` | `design-dawn`, `core-bridge` | `Bot` / `Chat` 列表、`Item` 任务卡状态机、`Needs you` 多题单选/多选/推荐/自定义决策卡 |
 | `feature-workers` | `design-dawn`, `core-bridge` | 子代理并发视图、独立上下文抽屉、消息时间线、级联取消确认 |
-| `feature-automations` | `design-dawn`, `core-bridge` | 事件 / Cron / `--once` 规则编辑、执行历史、下一次唤醒预览 |
+| `feature-automations` | `design-dawn`, `core-bridge` | 事件 / Cron / `--once` 规则编辑、**动作模式切换（通知模型 / 定时脚本 / 脚本触发模型）**、执行历史、下一次唤醒预览 |
 | `feature-artifacts` | `design-dawn`, `core-bridge` | 产物索引列表、Markdown / 代码 / Diff / 图片本地预览与 SAF 导出 |
 | `platform-keepalive` | `core-bridge` | `specialUse` Foreground Service、引用计数 `WakeLock`、`AlarmManager` 精准/降级闹钟、Vivo OriginOS 保活引导（**零 `WorkManager`**） |
 | `platform-shizuku` | `core-bridge` | 外部 Shizuku 安装/授权探测、受控命令代理、超时与取消透传 |
@@ -422,7 +422,7 @@ impl HuayuAgentEngine {
 | **W2-A 多模型 SSE 与对话核** | `crates/providers/*`, `crates/chat/*` | W1-B | Loopback SSE 集成测试（**必含无 Tool Call 纯文本 SSE `Prepared -> Streaming -> Completed` 与 `Pending -> Running -> Completed` 端到端闭环断言**）+ 上下文裁剪工具配对保护 + **4xx 零重试**断言 | `6.3 med` 内核 |
 | **W2-B 编排原语核** | `crates/orchestration/*` | W1-B | `Bot/Chat/Item/Decision` 全状态机转移 + 多题单选/多选/推荐/自定义 + 幂等冲突单测 | `6.3 med` 内核 |
 | **W2-C 异步子代理调度核** | `crates/workers/*` | W1-B | 并发槽位背压 + 有界邮箱唤醒 + 级联取消树无残留单测 | `6.3 med` 内核 |
-| **W2-D 自动化调度核** | `crates/automations/*` | W1-B | Cron 解析 + `--once` 完成后转 `CompletedOnce` + 去重与退避单测 | `Helium` 并行 |
+| **W2-D 自动化调度核** | `crates/automations/*` | W1-B | Cron 解析 + `--once` 完成后转 `CompletedOnce` + **双动作校验（`NotifyModel` 唤醒模型 / `RunScript` 零 Token 挂 Termux/Shizuku/MCP 脚本 / `ScriptThenNotify` 条件回灌模型）** + 去重与退避单测 | `Helium` 并行 |
 | **W2-E 产物与 Skills 核** | `crates/artifacts/*`, `crates/skills/*` | W1-B | `..`/软链逃逸拦截 + Diff/索引 + Markdown Frontmatter 解析单测 | `Helium` 并行 |
 | **W2-F MCP Client 适配器** | `crates/mcp/*` | W1-B | Loopback JSON-RPC 2.0 握手 + 工具目录缓存 + 超时/取消/输出限流单测 | `Helium` 并行 |
 | **W2-G Android 外置薄桥与保活** | `android/platform-keepalive/*`, `android/platform-shizuku/*`, `android/platform-termux/*` | W1-D（仅依赖 `core-bridge/contracts` 桩，无 `.so` 环依赖） | `specialUse` FGS + 引用计数 WakeLock 成对释放 + `AlarmManager` 降级 + 零 `WorkManager` + 洁净工作树独立编译通过 | `Helium` 并行 |
