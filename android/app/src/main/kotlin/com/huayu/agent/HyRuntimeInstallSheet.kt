@@ -89,7 +89,7 @@ import org.json.JSONObject
 
 /** Default official `manifest.json` URL for on-demand `HyRuntime` downloads. */
 const val DEFAULT_HYRUNTIME_MANIFEST_URL: String =
-    "${HyRuntimeMirrorResolver.DEFAULT_OFFICIAL_BASE_URL}/latest/manifest.json"
+    "${HyRuntimeMirrorResolver.DEFAULT_OFFICIAL_BASE_URL}/manifest.json"
 
 private const val MAX_MANIFEST_BYTES = 64 * 1024
 private const val PROGRESS_UI_THROTTLE_MS = 64L
@@ -315,7 +315,7 @@ private fun candidateManifestUrls(
         }
         mirrorSource == HyMirrorSourceChoice.CnMirror -> {
             HyRuntimeMirrorResolver.DEFAULT_CHINA_MIRRORS.map {
-                "${it.baseUrl.trimEnd('/')}/latest/manifest.json"
+                "${it.baseUrl.trimEnd('/')}/manifest.json"
             } + DEFAULT_HYRUNTIME_MANIFEST_URL
         }
         else -> listOf(DEFAULT_HYRUNTIME_MANIFEST_URL)

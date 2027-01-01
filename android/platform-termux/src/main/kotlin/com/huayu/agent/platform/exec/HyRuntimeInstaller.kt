@@ -110,13 +110,13 @@ data class HyRuntimeResolvedMirror(
  */
 object HyRuntimeMirrorResolver {
     const val DEFAULT_OFFICIAL_BASE_URL: String =
-        "https://github.com/huayu-agent/hyruntime/releases/download"
+        "https://github.com/894926248/HuayuAgent/releases/download/hyruntime-v0.1.0"
 
     val DEFAULT_CHINA_MIRRORS: List<HyRuntimeMirror> = listOf(
         HyRuntimeMirror(
             id = "cn-ghproxy",
             kind = HyRuntimeMirrorKind.ChinaMirror,
-            baseUrl = "https://ghproxy.net/https://github.com/huayu-agent/hyruntime/releases/download",
+            baseUrl = "https://ghproxy.net/https://github.com/894926248/HuayuAgent/releases/download/hyruntime-v0.1.0",
         ),
     )
 
