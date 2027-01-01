@@ -21,7 +21,7 @@ impl ClockPort for Device {
     }
 }
 impl CatalogSource for Device {
-    fn fetch(&self) -> Result<Snapshot> {
+    fn fetch(&self, _: Option<&Validator>) -> Result<Snapshot> {
         let n = self.syncs.fetch_add(1, SeqCst);
         let payload = json!({"vendor":{"api":"https://example.org/v1","models":{
             "model":{"name":"Model","reasoning":true,"limit":{"context":1000+n,"output":200+n},"cost":{"input":1.25}},
@@ -29,7 +29,8 @@ impl CatalogSource for Device {
         }}});
         Ok(Snapshot {
             expires_at_ms: 100,
-            bytes: payload.to_string().into_bytes(),
+            bytes: Some(payload.to_string().into_bytes()),
+            validator: None,
         })
     }
 }
@@ -66,6 +67,9 @@ impl Host for Device {
         assert!(!message.compaction(None).auto_sweetspot_compaction);
         let alias = attempt.credential.as_str();
         self.attempts.lock().unwrap().push(alias.to_owned());
+        if message.text == "negotiate" && attempt.protocol == Protocol::Gemini {
+            return Err(AttemptError::UnsupportedProtocol);
+        }
         if message.text == "reject" {
             return Err(AttemptError::Failed(ProviderDeterministic4xx));
         }
@@ -75,7 +79,16 @@ impl Host for Device {
             _ => Ok(json!({"sent":true})),
         }
     }
+    fn mirror_url(&self, id: &ScopeId) -> Result<String> {
+        if id.as_str() == "bad" {
+            return Ok("http://example.org".into());
+        }
+        Ok(format!("https://{}.example.org", id.as_str()))
+    }
     fn probe_mirror(&self, id: &ScopeId) -> Result<Duration> {
+        if id.as_str() == "down" {
+            return Err(ProviderUnavailable);
+        }
         Ok(Duration::from_millis(if id.as_str() == "fast" {
             5
         } else {
@@ -190,6 +203,17 @@ fn planes_and_envelope() {
     assert!(!bad.contains("secret"));
     assert!(bad.contains("INVALID_ARGUMENT"));
     assert!(!seen.contains("accounts.probe"));
+    let probe: Value = serde_json::from_str(&f.rpc.call_json(
+        AuthzPlane::Admin,
+        &request("accounts.probe", AuthzPlane::Admin, json!({}), "probe"),
+    ))
+    .unwrap();
+    assert_eq!(probe["problem"]["code"], "UNKNOWN_METHOD");
+    assert!(
+        !f.ok("system.capabilities", json!({}))
+            .to_string()
+            .contains("accounts.probe")
+    );
     let capabilities = f.ok("system.capabilities", json!({}));
     assert_eq!(
         capabilities["methods"].as_array().unwrap().len(),
@@ -356,6 +380,231 @@ fn projects_and_reopen() {
         1
     );
 }
+#[test]
+fn catalog_digest_preconditions_and_stale_reads() {
+    let f = fixture();
+    let initial = f.ok("catalog.sync", json!({"revision":0}));
+    let wrong = sha256_bytes(b"other");
+    for method in ["catalog.sync", "catalog.override"] {
+        let mut params = json!({"revision":1,"digest":wrong});
+        if method == "catalog.override" {
+            params["id"] = json!("vendor/model");
+        }
+        assert_eq!(f.raw(method, params, method)["problem"]["status"], 409);
+    }
+    assert_eq!(f.host.syncs.load(SeqCst), 1);
+    assert_eq!(
+        f.raw(
+            "catalog.sync",
+            json!({"revision":1,"digest":initial["digest"],"expectedDigest":wrong}),
+            "mismatch"
+        )["problem"]["status"],
+        409
+    );
+    f.host.now.store(100, SeqCst);
+    let list = f.ok("catalog.list", json!({}));
+    assert_eq!(list["stale"], true);
+    assert_eq!(list["digest"], initial["digest"]);
+    assert_eq!(list["revision"], 1);
+}
+
+#[test]
+fn conditional_mirror_sync_and_refresh() {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let root = format!("http://{}/models", listener.local_addr().unwrap());
+    let body = r#"{"v":{"models":{"m":{"name":"M"}}}}"#;
+    let server = std::thread::spawn(move || {
+        for (path, status, payload, conditional) in [
+            ("down", "503 Unavailable", "", false),
+            ("models", "200 OK", body, false),
+            ("down", "503 Unavailable", "", false),
+            ("models", "304 Not Modified", "", true),
+            ("down", "503 Unavailable", "", false),
+            (
+                "models",
+                "200 OK",
+                r#"{"v":{"models":{"m":{"name":"Changed"}}}}"#,
+                true,
+            ),
+        ] {
+            let (mut conn, _) = listener.accept().unwrap();
+            let request = BufReader::new(&conn)
+                .lines()
+                .map(|l| l.unwrap())
+                .take_while(|l| !l.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n")
+                .to_lowercase();
+            assert!(request.starts_with(&format!("get /{path}/api.json ")));
+            assert_eq!(request.contains("if-none-match: \"v1\""), conditional);
+            write!(conn,"HTTP/1.1 {status}\r\nETag: \"v1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",payload.len()).unwrap();
+        }
+    });
+    let http = ModelsDev {
+        timeout: Duration::from_secs(3),
+        byte_budget: 1024.try_into().unwrap(),
+        max_age: Duration::from_secs(10),
+    };
+    let mut f = fixture();
+    f.rpc.source = Arc::new(
+        http.with_mirrors(&[&root.replace("/models", "/down"), &root])
+            .unwrap(),
+    );
+    let digest = sha256_bytes(body.as_bytes());
+    f.ok(
+        "catalog.sync",
+        json!({"revision":0,"expectedDigest":digest}),
+    );
+    f.ok(
+        "catalog.override",
+        json!({"revision":1,"digest":digest,"id":"v/m","fields":{"context":777}}),
+    );
+    let result = f.ok("catalog.sync", json!({"revision":2,"digest":digest}));
+    assert_eq!(result["digest"], json!(digest));
+    assert_eq!(
+        f.ok("catalog.list", json!({}))["models"][0]["fields"]["context"],
+        777
+    );
+    assert_eq!(
+        f.raw("catalog.sync", json!({"revision":3}), "changed")["problem"]["status"],
+        409
+    );
+    assert_eq!(f.ok("catalog.list", json!({}))["revision"], 3);
+    server.join().unwrap();
+}
+
+#[test]
+fn exhausted_keys_and_protocol_negotiation() {
+    let f = fixture();
+    f.seed();
+    let channel = |protocols: Value| json!({"channel":{"id":"primary","provider":"vendor","protocols":protocols,"keys":[{"name":"first","credentialRef":"ref_one"},{"name":"second","credentialRef":"ref_two"}]}});
+    assert_eq!(
+        f.raw(
+            "channel.upsert",
+            channel(json!(["Gemini", "Gemini"])),
+            "duplicate"
+        )["problem"]["status"],
+        400
+    );
+    f.ok("channel.upsert", channel(json!(["Gemini", "OpenAi"])));
+    let payload = json!({"botId":"b","chatId":"c","channelId":"primary","message":"negotiate"});
+    for key in ["first", "again"] {
+        let problem = f.raw("chat.send", payload.clone(), key)["problem"].clone();
+        assert_eq!(problem["code"], "RATE_LIMITED");
+        assert!(!problem.to_string().contains("ref_"));
+    }
+    assert_eq!(
+        *f.host.attempts.lock().unwrap(),
+        ["ref_one", "ref_one", "ref_two"]
+    );
+}
+
+#[test]
+fn account_health_isolation_and_opt_out() {
+    let f = fixture();
+    for (alias, cli, auto) in [
+        ("a", "x", true),
+        ("b", "x", true),
+        ("c", "x", false),
+        ("d", "y", true),
+    ] {
+        f.ok(
+            "accounts.upsert",
+            json!({"alias":alias,"cli":cli,"homeRef":alias,"autoSwitchAccount":auto}),
+        );
+    }
+    assert_eq!(
+        f.raw(
+            "accounts.upsert",
+            json!({"alias":"e","cli":"y","homeRef":"b","autoSwitchAccount":true}),
+            "home"
+        )["problem"]["status"],
+        400
+    );
+    let observe = |alias: &str, outcome| {
+        f.rpc
+            .record_account_outcome(&alias.parse().unwrap(), outcome)
+    };
+    assert_eq!(
+        observe("a", AccountOutcome::RateLimited { retry_at_ms: 0 }),
+        Err(InvalidArgument)
+    );
+    observe("c", AccountOutcome::Success { quota: None }).unwrap();
+    assert_eq!(
+        observe("a", AccountOutcome::Unauthorized)
+            .unwrap()
+            .unwrap()
+            .as_str(),
+        "c"
+    );
+    assert!(
+        observe("c", AccountOutcome::QuotaExhausted { reset_at_ms: None })
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(f.ok("accounts.list", json!({}))["active"]["x"], "c");
+    f.ok("accounts.switch", json!({"alias":"b"}));
+    assert!(
+        observe(
+            "b",
+            AccountOutcome::Success {
+                quota: Some(QuotaSummary {
+                    remaining: 0,
+                    reset_at_ms: Some(20)
+                })
+            }
+        )
+        .unwrap()
+        .is_none()
+    );
+    assert_eq!(
+        f.raw("accounts.switch", json!({"alias":"b"}), "blocked")["problem"]["status"],
+        409
+    );
+    f.host.now.store(20, SeqCst);
+    f.ok("accounts.switch", json!({"alias":"b"}));
+}
+
+#[test]
+fn package_measurement_and_mirror_order() {
+    let apk = b"immutable";
+    let cert = b"verified DER";
+    let measure =
+        |a: &[u8], c: &[u8]| PackageEvidence::measure(sha256_bytes(apk), sha256_bytes(cert), a, c);
+    measure(apk, cert).unwrap();
+    assert_eq!(measure(b"tampered", cert).unwrap_err(), PermissionDenied);
+    assert_eq!(measure(apk, b"other").unwrap_err(), PermissionDenied);
+    assert_eq!(measure(apk, b"").unwrap_err(), InvalidArgument);
+    mirror_order(&["http://127.0.0.1", "http://[::1]", "https://example.org"]).unwrap();
+    for url in [
+        "http://example.org",
+        "http://localhost.example.org",
+        "https://user@example.org",
+        "https://example.org/?token=x",
+    ] {
+        assert_eq!(mirror_order(&[url]), Err(InvalidArgument));
+    }
+    let f = fixture();
+    for (k, ids, status) in [
+        ("dup", json!(["fast", "fast"]), 400),
+        ("bad", json!(["fast", "bad"]), 400),
+        ("down", json!(["down"]), 502),
+    ] {
+        assert_eq!(
+            f.raw("updater.set_mirror", json!({"candidates":ids}), k)["problem"]["status"],
+            status
+        );
+    }
+    assert_eq!(
+        f.ok(
+            "updater.set_mirror",
+            json!({"candidates":["slow","down","fast","other"]})
+        )["order"],
+        json!(["fast", "slow", "other"])
+    );
+}
+
 #[test]
 fn full_host_table_dispatch() {
     let f = fixture();

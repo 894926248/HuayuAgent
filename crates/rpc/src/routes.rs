@@ -62,7 +62,7 @@ pub(crate) struct Key {
     pub name: ScopeId,
     pub credential_ref: CredentialRef,
 }
-#[derive(Clone, Copy, Serialize, Deserialize, Debug)]
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Protocol {
     OpenAi,
     OpenRouter,
@@ -92,6 +92,7 @@ pub(crate) struct Channel {
 #[derive(Debug)]
 pub struct Attempt {
     pub channel: ScopeId,
+    pub key_name: ScopeId,
     pub endpoint: String,
     pub protocol: Protocol,
     pub credential: CredentialRef,
@@ -159,6 +160,7 @@ impl Routes {
         let mut refs = BTreeSet::new();
         if channel.keys.is_empty()
             || channel.protocols.is_empty()
+            || channel.protocols.iter().collect::<BTreeSet<_>>().len() != channel.protocols.len()
             || channel
                 .keys
                 .iter()
@@ -212,6 +214,7 @@ impl Routes {
                 for key in &c.keys {
                     out.push(Attempt {
                         channel: id.clone(),
+                        key_name: key.name.clone(),
                         endpoint: c.endpoint.clone().ok_or(StorageCorrupted)?,
                         protocol,
                         credential: key.credential_ref.clone(),

@@ -140,13 +140,11 @@ impl Accounts {
         now: i64,
     ) -> Result<Option<ScopeId>> {
         let p = self.profiles.get_mut(alias).ok_or(NotFound)?;
-        let rotate = !matches!(outcome, AccountOutcome::Unauthorized);
+        if matches!(outcome, AccountOutcome::RateLimited { retry_at_ms } if retry_at_ms <= now) {
+            return Err(InvalidArgument);
+        }
         p.outcome = Some(outcome);
-        if !rotate
-            || !p.auto_switch_account
-            || p.available(now)
-            || self.active.get(&p.cli) != Some(alias)
-        {
+        if !p.auto_switch_account || p.available(now) || self.active.get(&p.cli) != Some(alias) {
             return Ok(None);
         }
         let cli = p.cli.clone();
@@ -154,9 +152,17 @@ impl Accounts {
             .profiles
             .iter()
             .filter(|(_, p)| p.cli == cli && p.available(now))
-            .map(|(a, _)| a)
-            .min_by_key(|a| (*a <= alias, *a))
-            .cloned();
+            // Prefer confirmed healthy profiles, then untried ones, then expired cooldowns.
+            .min_by_key(|(a, p)| {
+                let rank = match &p.outcome {
+                    Some(AccountOutcome::Success { quota: Some(q) }) if q.remaining == 0 => 2,
+                    Some(AccountOutcome::Success { .. }) => 0,
+                    None => 1,
+                    Some(_) => 2,
+                };
+                (rank, *a <= alias, *a)
+            })
+            .map(|(a, _)| a.clone());
         if let Some(id) = &next {
             self.active.insert(cli, id.clone());
         }
