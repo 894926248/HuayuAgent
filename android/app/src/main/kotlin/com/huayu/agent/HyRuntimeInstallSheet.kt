@@ -133,9 +133,9 @@ object HyRuntimePreferences {
     }
 
     fun getPreferredMirror(context: Context): HyMirrorSourceChoice {
-        val raw = prefs(context).getString(KEY_PREFERRED_MIRROR, HyMirrorSourceChoice.Official.name)
+        val raw = prefs(context).getString(KEY_PREFERRED_MIRROR, HyMirrorSourceChoice.CnMirror.name)
         return HyMirrorSourceChoice.entries.firstOrNull { it.name == raw }
-            ?: HyMirrorSourceChoice.Official
+            ?: HyMirrorSourceChoice.CnMirror
     }
 
     fun setPreferredMirror(context: Context, mirror: HyMirrorSourceChoice) {
@@ -318,7 +318,10 @@ private fun candidateManifestUrls(
                 "${it.baseUrl.trimEnd('/')}/manifest.json"
             } + DEFAULT_HYRUNTIME_MANIFEST_URL
         }
-        else -> listOf(DEFAULT_HYRUNTIME_MANIFEST_URL)
+        else -> listOf(DEFAULT_HYRUNTIME_MANIFEST_URL) +
+            HyRuntimeMirrorResolver.DEFAULT_CHINA_MIRRORS.map {
+                "${it.baseUrl.trimEnd('/')}/manifest.json"
+            }
     }
 }
 
@@ -340,8 +343,8 @@ private fun fetchManifestFromUrl(
             (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 instanceFollowRedirects = false
-                connectTimeout = HyRuntimeInstaller.DEFAULT_CONNECT_TIMEOUT_MS
-                readTimeout = HyRuntimeInstaller.DEFAULT_READ_TIMEOUT_MS
+                connectTimeout = 5_000
+                readTimeout = 8_000
                 useCaches = false
                 setRequestProperty("Accept", "application/json")
             }
