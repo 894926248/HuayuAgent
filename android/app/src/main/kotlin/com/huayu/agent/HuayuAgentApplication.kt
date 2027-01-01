@@ -13,6 +13,7 @@ import com.huayu.agent.debugapi.DebugApiHost
 import com.huayu.agent.platform.browser.HyBrowserSessionController
 import com.huayu.agent.platform.browser.HyWebViewEngine
 import com.huayu.agent.platform.exec.HyCliInstaller
+import com.huayu.agent.platform.exec.AndroidAvfVmSessionBridge
 import com.huayu.agent.platform.exec.AvfHyVmRunner
 import com.huayu.agent.platform.exec.HyRuntimeArchiveExtractor
 import com.huayu.agent.platform.exec.HyExecRouter
@@ -103,7 +104,9 @@ class HuayuAgentApplication : Application(), DebugApiHost {
         val installDir = File(noBackupFilesDir, HYRUNTIME_INSTALL_DIR)
         hyRuntimeInstaller = HyRuntimeInstaller(installDir)
         val extractor = HyRuntimeArchiveExtractor(installDir)
-        val avfRunner = AvfHyVmRunner(this, hyRuntimeInstaller, extractor)
+        val avfRunner = AvfHyVmRunner(
+            this, hyRuntimeInstaller, extractor, bridge = AndroidAvfVmSessionBridge(this),
+        )
         execRouter = HyExecRouter(
             backends = listOf(
                 HyShellBackend(this),
