@@ -433,7 +433,7 @@ impl HuayuAgentEngine {
 | :--- | :--- | :--- | :--- | :--- |
 | **W3-A `core-rpc` 唯一门面** | `crates/rpc/*` | W1-C, W2-A~F | 全部方法表端到端单测 + `AuthzPlane` 越权拦截 + Golden Schema 快照 | `6.3 med` 内核 |
 | **W3-B UniFFI + 构建脚本 + `core-bridge` 运行时实现** | `crates/ffi/*`, `scripts/build-rust-android.ps1`, `android/core-bridge/src/main/jniLibs/*`, `android/core-bridge/src/main/java/uniffi/*`, `android/core-bridge/src/main/kotlin/com/huayu/agent/bridge/runtime/*` | W3-A, W1-D | `.so` AArch64 `0x4000` 对齐 + 仅 `libdl/libm/libc` + Kotlin 绑定与 `W1-D` 契约实现编译通过 | `6.3 med` 内核 |
-| **W3-C Android 业务特性 UI** | `android/app/*`, `android/feature-chat/*`, `android/feature-items/*`, `android/feature-workers/*`, `android/feature-automations/*`, `android/feature-artifacts/*` | W3-B, W2-G | 零硬编码文案（`zh-CN`/`en-US`）+ `DawnUI` 实窗截图视觉验收通过 | `Helium` 并行 |
+| **W3-C Android 业务特性 UI** | `android/app/*`, `android/feature-chat/*`, `android/feature-items/*`, `android/feature-workers/*`, `android/feature-automations/*`, `android/feature-artifacts/*` | W3-B, W2-G | 零硬编码文案（`zh-CN`/`en-US`）+ **整体信息架构/布局参考 WorkBuddy（克制清爽的会话+任务工作台），控件 100% 使用 `DawnUI`（`design-dawn`）** + 实窗截图视觉验收通过 | `Helium` 并行 |
 | **W3-D `debug-api` 与真机 Bench** | `android/debug-api/*`, `scripts/huayu_agent_ctl.py`, `scripts/huayu_agent_bench.py` | W3-B | Release 五击+凭据门禁单测 + 7 个标准场景跑通 + 120Hz `FrameMetrics` 归因落档 | `6.3 med` 内核 |
 
 ---
