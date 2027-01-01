@@ -788,6 +788,20 @@ class DefaultWirelessAdbPairingClient(
     private val clockMs: () -> Long = System::currentTimeMillis,
     private val allowLocalLan: Boolean = true,
 ) : WirelessAdbPairingClient {
+
+    constructor(
+        tlsContextFactory: TlsContextFactory,
+        discoveryHelper: WirelessAdbNsdDiscoveryHelper? = null,
+        stateMachine: WirelessPairingStateMachine = WirelessPairingStateMachine(),
+        clockMs: () -> Long = System::currentTimeMillis,
+        allowLocalLan: Boolean = true,
+    ) : this(
+        transportFactory = tlsContextFactory.asWirelessTransportFactory(allowLocalLan = allowLocalLan),
+        discoveryHelper = discoveryHelper,
+        stateMachine = stateMachine,
+        clockMs = clockMs,
+        allowLocalLan = allowLocalLan,
+    )
     private val transportLock = Any()
     private var activeTransport: WirelessSocketTransport? = null
     private val disposed = AtomicBoolean(false)
