@@ -229,6 +229,7 @@ class WirelessAdbPairingClientTest {
                 opened.set(true)
                 error("should not open pairing socket")
             },
+            spake2SessionFactory = UnboundSpake2SessionFactory,
         )
         val code = "135790".toCharArray()
         val state = client.pair(WirelessPairingRequest(loopbackTarget, code, keyRef))

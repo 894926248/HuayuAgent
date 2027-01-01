@@ -791,7 +791,7 @@ class DefaultWirelessAdbPairingClient(
     private val clockMs: () -> Long = System::currentTimeMillis,
     private val allowLocalLan: Boolean = true,
     private val pairingTransportFactory: ((WirelessPairingTarget, CredentialRef, Long) -> AdbPairingTransport)? = null,
-    private val spake2SessionFactory: Spake2SessionFactory = UnboundSpake2SessionFactory,
+    private val spake2SessionFactory: Spake2SessionFactory = AospSpake2SessionFactory,
     private val localPeerInfoProvider: () -> PeerInfo = { PeerInfo.rsaPublicKey(ByteArray(0)) },
 ) : WirelessAdbPairingClient {
 
@@ -801,7 +801,7 @@ class DefaultWirelessAdbPairingClient(
         stateMachine: WirelessPairingStateMachine = WirelessPairingStateMachine(),
         clockMs: () -> Long = System::currentTimeMillis,
         allowLocalLan: Boolean = true,
-        spake2SessionFactory: Spake2SessionFactory = UnboundSpake2SessionFactory,
+        spake2SessionFactory: Spake2SessionFactory = AospSpake2SessionFactory,
         localPeerInfoProvider: () -> PeerInfo = { PeerInfo.rsaPublicKey(ByteArray(0)) },
     ) : this(
         transportFactory = tlsContextFactory.asWirelessTransportFactory(allowLocalLan = allowLocalLan),
