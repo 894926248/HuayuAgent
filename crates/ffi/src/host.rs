@@ -36,6 +36,38 @@ pub(super) struct AndroidHost {
 
 // Adapters not registered yet must not acknowledge writes or invent state.
 impl Host for AndroidHost {
+    fn method_ready(&self, name: &str) -> bool {
+        matches!(
+            name,
+            "system.state"
+                | "events.pull"
+                | "accounts.list"
+                | "accounts.upsert"
+                | "accounts.switch"
+                | "accounts.quota"
+                | "cli.list"
+                | "cli.install_plan"
+                | "system.capabilities"
+                | "project.list"
+                | "project.upsert"
+                | "project.delete"
+                | "project.set_permission_override"
+                | "bot.list"
+                | "bot.upsert"
+                | "bot.delete"
+                | "bot.templates.list"
+                | "bot.templates.apply"
+                | "bot.templates.autofill"
+                | "catalog.list"
+                | "catalog.sync"
+                | "catalog.override"
+                | "channel.list"
+                | "channel.upsert"
+                | "channel.delete"
+                | "skill.list"
+        )
+    }
+
     fn invoke(
         &self,
         call: HostCall,
