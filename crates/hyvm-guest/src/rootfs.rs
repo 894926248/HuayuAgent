@@ -317,6 +317,68 @@ fn resolver_falls_back_on_denied_read_and_preserves_existing_config() {
     assert_eq!(fs::read(resolver).unwrap(), b"custom");
 }
 
+// On mounts without either link type, share BusyBox through its applet
+// interface. The shebang interpreter itself must remain a native executable.
+fn copy_or_wrap(source: &Path, dest: &Path, _meta: &fs::Metadata) -> io::Result<()> {
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+    let mut output = File::create_new(dest)?;
+    if source.file_name().is_some_and(|name| name == "busybox")
+        && let Some(applet) = dest.file_name().and_then(|name| name.to_str())
+        && applet != "sh"
+        && applet
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
+    {
+        writeln!(output, "#!/bin/sh\nexec /bin/busybox {applet} \"$@\"")?;
+        #[cfg(unix)]
+        output.set_permissions(fs::Permissions::from_mode(0o755))?;
+    } else {
+        drop(output);
+        fs::copy(source, dest)?;
+        #[cfg(unix)]
+        fs::set_permissions(
+            dest,
+            fs::Permissions::from_mode(_meta.permissions().mode() & 0o777),
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn wraps_only_safe_busybox_applets_and_copies_interpreter_and_libraries() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let busybox = dir.join("busybox");
+    let library = dir.join("libtest.so.1");
+    fs::write(&busybox, b"native shell").unwrap();
+    fs::write(&library, b"library").unwrap();
+    let alias = dir.join("ls");
+    copy_or_wrap(&busybox, &alias, &fs::metadata(&busybox).unwrap()).unwrap();
+    assert_eq!(
+        fs::read(&alias).unwrap(),
+        b"#!/bin/sh\nexec /bin/busybox ls \"$@\"\n"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(alias).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+    }
+    for (source, name) in [
+        (&busybox, "sh"),
+        (&busybox, "["),
+        (&busybox, "bad;name"),
+        (&library, "libtest.so"),
+    ] {
+        let dest = dir.join(name);
+        copy_or_wrap(source, &dest, &fs::metadata(source).unwrap()).unwrap();
+        assert_eq!(fs::read(dest).unwrap(), fs::read(source).unwrap());
+    }
+}
+
 // All archive links (including those already created) are in this map. Resolve
 // their components ourselves, never letting the OS follow an unchecked link.
 fn materialize_link(
@@ -374,18 +436,7 @@ fn materialize_link(
                             io::ErrorKind::PermissionDenied | io::ErrorKind::CrossesDevices
                         ) =>
                     {
-                        // Reserve the destination exclusively so copy cannot overwrite an archive entry.
-                        File::create_new(dest)?;
-                        fs::copy(&path, dest)?;
-                        #[cfg(unix)]
-                        {
-                            use std::os::unix::fs::PermissionsExt;
-                            fs::set_permissions(
-                                dest,
-                                fs::Permissions::from_mode(meta.permissions().mode() & 0o777),
-                            )?;
-                        }
-                        Ok(())
+                        copy_or_wrap(&path, dest, &meta)
                     }
                     result => result,
                 };
