@@ -11,4 +11,14 @@
     <string name="hyzuku_error_protected_path">Access to protected internal storage (database, Keystore, or secrets) is permanently blocked.</string>
     <string name="hyzuku_error_unavailable">No privilege mode is active. Pair Wireless Debugging or enable Device Owner.</string>
     <string name="hyzuku_error_grant_revoked">Hyzuku access has been revoked for this scope.</string>
+    <string name="hyzuku_error_spake2_unbound">SPAKE2 pairing backend is not bound yet. Pairing failed closed.</string>
+    <string name="hyzuku_error_protocol_failed">Wireless pairing protocol verification failed.</string>
+    <string name="hyzuku_pairing_channel_name">Hyzuku Wireless Pairing</string>
+    <string name="hyzuku_pairing_notif_title">Enter Wireless Debugging pairing code</string>
+    <string name="hyzuku_pairing_notif_text">Reply with the 6-digit code shown in Settings without leaving the screen.</string>
+    <string name="hyzuku_pairing_notif_reply_action">Enter code</string>
+    <string name="hyzuku_pairing_notif_reply_hint">6-digit pairing code</string>
+    <string name="hyzuku_pairing_notif_cancel_action">Cancel</string>
+    <string name="hyzuku_pairing_a11y_label">Hyzuku One-Shot Pairing Code Capture</string>
+    <string name="hyzuku_pairing_a11y_description">Reads only the 6-digit Wireless Debugging pairing code from System Settings while one-shot pairing is armed, then stops immediately.</string>
 </resources>

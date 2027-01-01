@@ -237,6 +237,7 @@ data class WirelessShellOutcome(
  * Wire frame types for the `Hyzuku` loopback/TLS socket framing contract.
  */
 enum class WirelessFrameType(val wireId: Byte) {
+    @Deprecated("Replaced by AOSP AdbPairingProtocol SPAKE2_MSG and PEER_INFO packets")
     PAIR_HANDSHAKE(0x01),
     VERIFY_UID(0x02),
     SHELL_EXEC(0x03),
@@ -704,6 +705,8 @@ interface WirelessAdbPairingClient {
         const val REASON_HANDSHAKE_FAILED: String = "WIRELESS_HANDSHAKE_FAILED"
         const val REASON_VERIFY_FAILED: String = "WIRELESS_VERIFY_FAILED"
         const val REASON_TRANSPORT_UNBOUND: String = "WIRELESS_TLS_TRANSPORT_UNBOUND"
+        const val REASON_SPAKE2_UNBOUND: String = AdbPairingErrorCodes.ERR_SPAKE2_UNBOUND
+        const val REASON_PROTOCOL_ERROR: String = AdbPairingErrorCodes.ERR_PROTOCOL_VIOLATION
         const val REASON_NOT_CONNECTED: String = "WIRELESS_NOT_CONNECTED"
         const val REASON_CANCELLED: String = "WIRELESS_CANCELLED"
         const val REASON_DISPOSED: String = "WIRELESS_DISPOSED"
@@ -787,6 +790,9 @@ class DefaultWirelessAdbPairingClient(
     private val stateMachine: WirelessPairingStateMachine = WirelessPairingStateMachine(),
     private val clockMs: () -> Long = System::currentTimeMillis,
     private val allowLocalLan: Boolean = true,
+    private val pairingTransportFactory: ((WirelessPairingTarget, CredentialRef, Long) -> AdbPairingTransport)? = null,
+    private val spake2SessionFactory: Spake2SessionFactory = UnboundSpake2SessionFactory,
+    private val localPeerInfoProvider: () -> PeerInfo = { PeerInfo.rsaPublicKey(ByteArray(0)) },
 ) : WirelessAdbPairingClient {
 
     constructor(
@@ -795,12 +801,24 @@ class DefaultWirelessAdbPairingClient(
         stateMachine: WirelessPairingStateMachine = WirelessPairingStateMachine(),
         clockMs: () -> Long = System::currentTimeMillis,
         allowLocalLan: Boolean = true,
+        spake2SessionFactory: Spake2SessionFactory = UnboundSpake2SessionFactory,
+        localPeerInfoProvider: () -> PeerInfo = { PeerInfo.rsaPublicKey(ByteArray(0)) },
     ) : this(
         transportFactory = tlsContextFactory.asWirelessTransportFactory(allowLocalLan = allowLocalLan),
         discoveryHelper = discoveryHelper,
         stateMachine = stateMachine,
         clockMs = clockMs,
         allowLocalLan = allowLocalLan,
+        pairingTransportFactory = { target, keyRef, timeoutMs ->
+            TlsAdbPairingTransport.connect(
+                target = target,
+                timeoutMs = timeoutMs,
+                sslSocketFactory = tlsContextFactory.createContext(keyRef).socketFactory,
+                allowLocalLan = allowLocalLan,
+            )
+        },
+        spake2SessionFactory = spake2SessionFactory,
+        localPeerInfoProvider = localPeerInfoProvider,
     )
     private val transportLock = Any()
     private var activeTransport: WirelessSocketTransport? = null
@@ -879,11 +897,27 @@ class DefaultWirelessAdbPairingClient(
                 )
             }
 
+            if (spake2SessionFactory === UnboundSpake2SessionFactory) {
+                return fail(
+                    reasonCode = WirelessAdbPairingClient.REASON_SPAKE2_UNBOUND,
+                    retryable = false,
+                    rawDetail = "SPAKE2 crypto backend is not bound",
+                    transientSecrets = listOf(request.pairingCode),
+                )
+            }
+            val openPairingTransport = pairingTransportFactory
+                ?: return fail(
+                    reasonCode = WirelessAdbPairingClient.REASON_TRANSPORT_UNBOUND,
+                    retryable = false,
+                    rawDetail = "AOSP pairing TLS transport is not bound",
+                    transientSecrets = listOf(request.pairingCode),
+                )
+
             closeActiveTransport()
             stateMachine.transitionTo(WirelessPairingState.Pairing(request.target))
 
-            val transport = try {
-                transportFactory.open(request.target, request.keyRef, request.timeoutMs)
+            val pairingTransport = try {
+                openPairingTransport(request.target, request.keyRef, request.timeoutMs)
             } catch (err: Exception) {
                 return fail(
                     reasonCode = WirelessAdbPairingClient.REASON_HANDSHAKE_FAILED,
@@ -893,36 +927,63 @@ class DefaultWirelessAdbPairingClient(
                 )
             }
 
-            return try {
-                // Send pairing handshake frame containing transient code only on TLS wire.
-                val codeBytes = String(request.pairingCode).toByteArray(StandardCharsets.UTF_8)
+            val pairingOutcome = try {
+                val localPeerInfo = localPeerInfoProvider()
                 try {
-                    transport.sendFrame(WirelessFrame(WirelessFrameType.PAIR_HANDSHAKE, codeBytes))
+                    AdbPairingProtocolRunner(spake2SessionFactory).execute(
+                        transport = pairingTransport,
+                        pairingCode = request.pairingCode,
+                        localPeerInfo = localPeerInfo,
+                        timeoutMs = request.timeoutMs,
+                    )
                 } finally {
-                    codeBytes.fill(0)
+                    localPeerInfo.clear()
                 }
+            } catch (cancel: CancellationException) {
+                runCatching { pairingTransport.close() }
+                stateMachine.reset()
+                throw cancel
+            } catch (err: Exception) {
+                runCatching { pairingTransport.close() }
+                return fail(
+                    reasonCode = WirelessAdbPairingClient.REASON_PROTOCOL_ERROR,
+                    retryable = true,
+                    rawDetail = err.message,
+                    transientSecrets = listOf(request.pairingCode),
+                )
+            } finally {
+                runCatching { pairingTransport.close() }
+            }
 
-                val handshakeAck = transport.receiveFrame(request.timeoutMs)
-                if (handshakeAck.type == WirelessFrameType.ERROR) {
-                    runCatching { transport.close() }
+            when (pairingOutcome) {
+                is AdbPairingResult.Failure -> {
                     return fail(
-                        reasonCode = WirelessAdbPairingClient.REASON_HANDSHAKE_FAILED,
-                        retryable = true,
-                        rawDetail = handshakeAck.payloadAsUtf8(),
+                        reasonCode = pairingOutcome.reasonCode,
+                        retryable = pairingOutcome.retryable,
+                        rawDetail = pairingOutcome.detail,
                         transientSecrets = listOf(request.pairingCode),
                     )
                 }
-                if (handshakeAck.type != WirelessFrameType.PAIR_HANDSHAKE) {
-                    runCatching { transport.close() }
-                    return fail(
-                        reasonCode = WirelessAdbPairingClient.REASON_HANDSHAKE_FAILED,
-                        retryable = false,
-                        rawDetail = "Unexpected handshake frame type",
-                        transientSecrets = listOf(request.pairingCode),
-                    )
-                }
 
-                stateMachine.transitionTo(WirelessPairingState.Verifying(request.target))
+                is AdbPairingResult.Success -> {
+                    pairingOutcome.peerInfo.clear()
+                }
+            }
+
+            // Pairing succeeded cryptographically; now verify uid=2000 over the TLS connect transport.
+            stateMachine.transitionTo(WirelessPairingState.Verifying(request.target))
+            val transport = try {
+                transportFactory.open(request.target, request.keyRef, request.timeoutMs)
+            } catch (err: Exception) {
+                return fail(
+                    reasonCode = WirelessAdbPairingClient.REASON_VERIFY_FAILED,
+                    retryable = true,
+                    rawDetail = err.message,
+                    transientSecrets = listOf(request.pairingCode),
+                )
+            }
+
+            return try {
                 verifyAndPromote(
                     transport = transport,
                     keyRef = request.keyRef,
@@ -1157,6 +1218,7 @@ class DefaultWirelessAdbPairingClient(
 
     companion object {
         const val DEFAULT_TRANSPORT_VERSION: String = "hyzuku-wireless-adb/1"
+        const val AOSP_PAIRING_TRANSPORT_VERSION: String = "aosp-adb-pairing/1"
     }
 }
 
