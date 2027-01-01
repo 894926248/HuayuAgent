@@ -1,5 +1,6 @@
 package com.huayu.agent.feature.items
 
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import com.huayu.agent.bridge.contracts.AuthzPlane
 import com.huayu.agent.bridge.contracts.CoreRpcClient
@@ -11,6 +12,13 @@ enum class ItemsTab {
     Templates,
     Tasks,
     Decisions,
+}
+
+enum class TemplateCategory {
+    All,
+    Planning,
+    Coding,
+    Quality,
 }
 
 enum class ItemTaskState {
@@ -32,6 +40,8 @@ data class LocalProjectRecord(
     val rulesSummary: String,
     val gitEnabled: Boolean = true,
     val buildEnabled: Boolean = true,
+    @StringRes val nameResId: Int? = null,
+    @StringRes val rulesResId: Int? = null,
 )
 
 @Immutable
@@ -45,6 +55,9 @@ data class BotTemplateSlot(
     val userOverridden: Boolean = false,
     val revision: Int = 1,
     val endpointUnverified: Boolean = true,
+    val category: TemplateCategory = TemplateCategory.Coding,
+    @StringRes val nameResId: Int? = null,
+    @StringRes val descResId: Int? = null,
 )
 
 @Immutable
@@ -53,6 +66,8 @@ data class BilingualTodoItem(
     val zhText: String,
     val enText: String,
     val done: Boolean = false,
+    @StringRes val zhResId: Int? = null,
+    @StringRes val enResId: Int? = null,
 )
 
 @Immutable
@@ -61,6 +76,7 @@ data class ItemTaskCardModel(
     val title: String,
     val state: ItemTaskState,
     val todos: List<BilingualTodoItem>,
+    @StringRes val titleResId: Int? = null,
 )
 
 @Immutable
@@ -68,6 +84,7 @@ data class DecisionOption(
     val id: String,
     val label: String,
     val recommended: Boolean = false,
+    @StringRes val labelResId: Int? = null,
 )
 
 @Immutable
@@ -76,6 +93,7 @@ data class DecisionQuestion(
     val prompt: String,
     val multiSelect: Boolean,
     val options: List<DecisionOption>,
+    @StringRes val promptResId: Int? = null,
 )
 
 @Immutable
@@ -84,7 +102,30 @@ data class DecisionCardModel(
     val title: String,
     val questions: List<DecisionQuestion>,
     val answered: Boolean = false,
+    @StringRes val titleResId: Int? = null,
 )
+
+val SUPPORTED_TEMPLATE_MODELS: List<String> = listOf(
+    "gpt-4.1",
+    "claude-sonnet-4",
+    "gemini-2.5-pro",
+)
+
+/**
+ * Formats a workspace path down to its trailing two segments (e.g. `Projects/HuayuAgent`)
+ * so list rows remain crisp and readable on narrow mobile screens.
+ */
+fun shortWorkspacePath(raw: String): String {
+    val segments = raw.trim()
+        .replace('\\', '/')
+        .split('/')
+        .filter { it.isNotEmpty() }
+    return when {
+        segments.isEmpty() -> raw.trim()
+        segments.size == 1 -> segments.first()
+        else -> "${segments[segments.size - 2]}/${segments.last()}"
+    }
+}
 
 /**
  * Safe workspace path check rejecting parent-directory traversal (`..`) and NUL bytes.
@@ -98,9 +139,9 @@ fun isSafeWorkspacePath(raw: String): Boolean {
 }
 
 /**
- * Catalog fill logic matching HuayuAgent BotTemplate rules:
- * fills only missing/managed fields, preserves explicit user overrides, bumps revision,
- * and keeps `endpointSupport: unverified` intact.
+ * Catalog auto-fill for collaboration template slots:
+ * fills only missing managed fields, preserves explicit user overrides, bumps revision,
+ * and marks unverified endpoints as pending verification.
  */
 fun applyCatalogAutoFill(slots: List<BotTemplateSlot>): List<BotTemplateSlot> {
     val catalog = mapOf(
