@@ -5,18 +5,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,18 +30,20 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.huayu.agent.design.DawnActionButton
+import com.huayu.agent.design.DawnBadgeTone
 import com.huayu.agent.design.DawnCorners
 import com.huayu.agent.design.DawnGhostButton
 import com.huayu.agent.design.DawnIconBadge
 import com.huayu.agent.design.DawnPalette
+import com.huayu.agent.design.DawnStatusBadge
 import com.huayu.agent.design.DawnTextStyles
 import com.huayu.agent.platform.exec.HyRuntimeInstaller
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * First-launch smart onboarding step for `HyRuntime`.
- * Non-blocking: always exposes an explicit "Skip for now" action so users are never locked out.
+ * First-launch setup step for the optional isolated runtime.
+ * Non-blocking: always provides an explicit skip action so users enter the workspace immediately.
  */
 @Composable
 fun OnboardingScreen(
@@ -72,19 +73,18 @@ fun OnboardingScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(DawnPalette.current().surfaceLayer1)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .background(DawnPalette.bgCanvas())
+            .statusBarsPadding(),
     ) {
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -93,32 +93,24 @@ fun OnboardingScreen(
                             icon = Icons.Outlined.AutoAwesome,
                             cornerRadius = DawnCorners.control,
                         )
-                        Surface(
-                            color = DawnPalette.accentSoft(),
-                            shape = RoundedCornerShape(DawnCorners.chip),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.app_onb_step_badge),
-                                style = DawnTextStyles.fieldLabel,
-                                color = DawnPalette.accent(),
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            )
-                        }
+                        DawnStatusBadge(
+                            text = stringResource(R.string.app_onb_step_badge),
+                            tone = DawnBadgeTone.Info,
+                        )
                     }
                     Text(
                         text = stringResource(R.string.app_onb_title),
-                        style = DawnTextStyles.sectionTitle,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        style = DawnTextStyles.heroGreeting,
+                        color = DawnPalette.textPrimary(),
                     )
                     Text(
                         text = stringResource(R.string.app_onb_subtitle),
-                        style = DawnTextStyles.body,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = DawnTextStyles.bodyText,
+                        color = DawnPalette.textSecondary(),
                     )
                 }
             }
 
-            // Live HyVmCapabilityProbe readout (AVF / pKVM / Gunyah, free storage, backend, ProbeUnknown)
             item {
                 HyVmCapabilityProbeCard(
                     probe = probe,
@@ -127,7 +119,6 @@ fun OnboardingScreen(
                 )
             }
 
-            // Shared one-tap HyRuntime install card wired to real HyRuntimeInstaller
             item {
                 HyRuntimeInstallCard(
                     installer = hyRuntimeInstaller,
@@ -143,36 +134,42 @@ fun OnboardingScreen(
                     showProbeReadout = false,
                 )
             }
+
+            item { Spacer(modifier = Modifier.height(8.dp)) }
         }
 
-        HorizontalDivider(thickness = 0.5.dp, color = DawnPalette.hairline())
-
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(DawnPalette.cardBg())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .background(DawnPalette.bgSurface()),
         ) {
-            if (installed) {
-                DawnActionButton(
-                    text = stringResource(R.string.app_onb_enter),
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = {
-                        HyRuntimePreferences.setOnboardingDismissed(appContext, true)
-                        onCompleteOrSkip()
-                    },
-                )
-            } else {
-                DawnGhostButton(
-                    text = stringResource(R.string.app_onb_skip),
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = {
-                        HyRuntimePreferences.setOnboardingDismissed(appContext, true)
-                        onCompleteOrSkip()
-                    },
-                )
+            HorizontalDivider(thickness = 0.5.dp, color = DawnPalette.subtleDivider())
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (installed) {
+                    DawnActionButton(
+                        text = stringResource(R.string.app_onb_enter),
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            HyRuntimePreferences.setOnboardingDismissed(appContext, true)
+                            onCompleteOrSkip()
+                        },
+                    )
+                } else {
+                    DawnGhostButton(
+                        text = stringResource(R.string.app_onb_skip),
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            HyRuntimePreferences.setOnboardingDismissed(appContext, true)
+                            onCompleteOrSkip()
+                        },
+                    )
+                }
             }
         }
     }

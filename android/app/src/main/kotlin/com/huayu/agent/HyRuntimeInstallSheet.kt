@@ -49,16 +49,22 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.huayu.agent.design.DawnActionButton
+import com.huayu.agent.design.DawnBadgeTone
 import com.huayu.agent.design.DawnBottomSheet
 import com.huayu.agent.design.DawnButtonState
 import com.huayu.agent.design.DawnCorners
 import com.huayu.agent.design.DawnGhostButton
+import com.huayu.agent.design.DawnGroupDivider
 import com.huayu.agent.design.DawnIconBadge
 import com.huayu.agent.design.DawnInlineErrorBanner
 import com.huayu.agent.design.DawnMotion
 import com.huayu.agent.design.DawnPalette
+import com.huayu.agent.design.DawnProcessToggleRow
+import com.huayu.agent.design.DawnSectionGroup
 import com.huayu.agent.design.DawnSegmentedControl
+import com.huayu.agent.design.DawnStatusBadge
 import com.huayu.agent.design.DawnTextField
 import com.huayu.agent.design.DawnTextStyles
 import com.huayu.agent.platform.exec.HyExecBackendKind
@@ -472,6 +478,7 @@ private fun buildMirrorArgs(
 
 /**
  * Reusable DawnUI capability summary card displaying live [HyVmCapabilityProbe] output.
+ * Technical details remain collapsed by default behind "View environment details".
  */
 @Composable
 fun HyVmCapabilityProbeCard(
@@ -480,75 +487,52 @@ fun HyVmCapabilityProbeCard(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        color = DawnPalette.cardBg(),
-        shape = RoundedCornerShape(DawnCorners.card),
-        border = BorderStroke(0.75.dp, DawnPalette.hairline()),
-        modifier = modifier.fillMaxWidth(),
+    var detailsExpanded by remember { mutableStateOf(false) }
+
+    DawnSectionGroup(
+        header = stringResource(R.string.app_onb_probe_title),
+        modifier = modifier,
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = stringResource(R.string.app_onb_probe_title),
-                style = DawnTextStyles.dialogTitle,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-
             if (isProbing || probe == null) {
                 ProbeMetricRow(
                     icon = Icons.Outlined.Memory,
                     label = stringResource(R.string.app_onb_probe_virt_label),
                     badgeText = stringResource(R.string.app_onb_probe_loading),
-                    badgeFg = DawnPalette.accent(),
-                    badgeBg = DawnPalette.accentSoft(),
+                    tone = DawnBadgeTone.Info,
                 )
             } else {
-                val (virtText, virtFg, virtBg) = when (val cap = probe.capability) {
-                    is HyVmCapability.SupportedPkvm -> Triple(
-                        stringResource(R.string.app_onb_probe_supported_pkvm),
-                        DawnPalette.success(),
-                        DawnPalette.successSoft(),
-                    )
-                    is HyVmCapability.SupportedGunyah -> Triple(
-                        stringResource(R.string.app_onb_probe_supported_gunyah),
-                        DawnPalette.success(),
-                        DawnPalette.successSoft(),
-                    )
-                    is HyVmCapability.SupportedAvfUnknown -> Triple(
-                        stringResource(R.string.app_onb_probe_supported_avf),
-                        DawnPalette.success(),
-                        DawnPalette.successSoft(),
-                    )
-                    is HyVmCapability.InsufficientStorage -> Triple(
-                        stringResource(R.string.app_onb_probe_low_storage),
-                        DawnPalette.warning(),
-                        DawnPalette.warningSoft(),
-                    )
-                    is HyVmCapability.Unsupported -> Triple(
-                        if (cap.reasonCode == HyVmCapabilityProbe.REASON_SDK_TOO_OLD) {
-                            stringResource(R.string.app_onb_probe_sdk_too_old)
-                        } else {
-                            stringResource(R.string.app_onb_probe_unsupported)
-                        },
-                        DawnPalette.warning(),
-                        DawnPalette.warningSoft(),
-                    )
-                    is HyVmCapability.ProbeUnknown -> Triple(
-                        stringResource(R.string.app_onb_probe_unknown),
-                        DawnPalette.errorFg(),
-                        DawnPalette.errorBg(),
-                    )
+                val (virtText, virtTone) = when (val cap = probe.capability) {
+                    is HyVmCapability.SupportedPkvm ->
+                        stringResource(R.string.app_onb_probe_supported_pkvm) to DawnBadgeTone.Success
+                    is HyVmCapability.SupportedGunyah ->
+                        stringResource(R.string.app_onb_probe_supported_gunyah) to DawnBadgeTone.Success
+                    is HyVmCapability.SupportedAvfUnknown ->
+                        stringResource(R.string.app_onb_probe_supported_avf) to DawnBadgeTone.Success
+                    is HyVmCapability.InsufficientStorage ->
+                        stringResource(R.string.app_onb_probe_low_storage) to DawnBadgeTone.Warning
+                    is HyVmCapability.Unsupported -> if (cap.reasonCode == HyVmCapabilityProbe.REASON_SDK_TOO_OLD) {
+                        stringResource(R.string.app_onb_probe_sdk_too_old) to DawnBadgeTone.Warning
+                    } else {
+                        stringResource(R.string.app_onb_probe_unsupported) to DawnBadgeTone.Neutral
+                    }
+                    is HyVmCapability.ProbeUnknown ->
+                        stringResource(R.string.app_onb_probe_unknown) to DawnBadgeTone.Danger
                 }
 
                 ProbeMetricRow(
                     icon = Icons.Outlined.Memory,
                     label = stringResource(R.string.app_onb_probe_virt_label),
                     badgeText = virtText,
-                    badgeFg = virtFg,
-                    badgeBg = virtBg,
+                    tone = virtTone,
                 )
+
+                DawnGroupDivider(startIndent = 28.dp)
 
                 val storageText = if (probe.freeStorageBytes >= 0L) {
                     String.format(
@@ -559,22 +543,19 @@ fun HyVmCapabilityProbeCard(
                 } else {
                     stringResource(R.string.app_onb_probe_storage_unknown)
                 }
-                val storageHealthy = probe.freeStorageBytes >= MIN_HYVM_STORAGE_BYTES
+                val storageTone = when {
+                    probe.freeStorageBytes < 0L -> DawnBadgeTone.Danger
+                    probe.freeStorageBytes >= MIN_HYVM_STORAGE_BYTES -> DawnBadgeTone.Success
+                    else -> DawnBadgeTone.Warning
+                }
                 ProbeMetricRow(
                     icon = Icons.Outlined.Storage,
                     label = stringResource(R.string.app_onb_probe_storage_label),
                     badgeText = storageText,
-                    badgeFg = when {
-                        probe.freeStorageBytes < 0L -> DawnPalette.errorFg()
-                        storageHealthy -> DawnPalette.success()
-                        else -> DawnPalette.warning()
-                    },
-                    badgeBg = when {
-                        probe.freeStorageBytes < 0L -> DawnPalette.errorBg()
-                        storageHealthy -> DawnPalette.successSoft()
-                        else -> DawnPalette.warningSoft()
-                    },
+                    tone = storageTone,
                 )
+
+                DawnGroupDivider(startIndent = 28.dp)
 
                 val backendLabel = when (probe.recommendedBackend) {
                     HyExecBackendKind.HyVm -> stringResource(R.string.app_onb_backend_hyvm)
@@ -586,8 +567,7 @@ fun HyVmCapabilityProbeCard(
                     icon = Icons.Outlined.Terminal,
                     label = stringResource(R.string.app_onb_probe_backend_label),
                     badgeText = backendLabel,
-                    badgeFg = DawnPalette.accent(),
-                    badgeBg = DawnPalette.accentSoft(),
+                    tone = DawnBadgeTone.Info,
                 )
 
                 if (probe.capability is HyVmCapability.ProbeUnknown) {
@@ -602,9 +582,47 @@ fun HyVmCapabilityProbeCard(
                 } else if (probe.recommendedBackend != HyExecBackendKind.HyVm) {
                     Text(
                         text = stringResource(R.string.app_onb_backend_fallback_note),
-                        style = DawnTextStyles.caption,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = DawnTextStyles.captionText,
+                        color = DawnPalette.textSecondary(),
                     )
+                }
+
+                DawnProcessToggleRow(
+                    label = stringResource(R.string.app_onb_details_toggle),
+                    expanded = detailsExpanded,
+                    onToggle = { detailsExpanded = !detailsExpanded },
+                ) {
+                    val techLine = when (probe.capability) {
+                        is HyVmCapability.SupportedPkvm -> stringResource(R.string.app_onb_details_tech_pkvm)
+                        is HyVmCapability.SupportedGunyah -> stringResource(R.string.app_onb_details_tech_gunyah)
+                        is HyVmCapability.SupportedAvfUnknown -> stringResource(R.string.app_onb_details_tech_avf)
+                        else -> null
+                    }
+                    if (techLine != null) {
+                        Text(
+                            text = techLine,
+                            style = DawnTextStyles.mono,
+                            color = DawnPalette.textSecondary(),
+                        )
+                    }
+                    Text(
+                        text = stringResource(
+                            R.string.app_onb_details_tech_feature,
+                            probe.hasVirtualizationFeature.toString(),
+                        ),
+                        style = DawnTextStyles.mono,
+                        color = DawnPalette.textSecondary(),
+                    )
+                    if (probe.systemPropertyValue.isNotBlank()) {
+                        Text(
+                            text = stringResource(
+                                R.string.app_onb_details_tech_prop,
+                                probe.systemPropertyValue,
+                            ),
+                            style = DawnTextStyles.mono,
+                            color = DawnPalette.textSecondary(),
+                        )
+                    }
                 }
             }
         }
@@ -616,34 +634,28 @@ private fun ProbeMetricRow(
     icon: ImageVector,
     label: String,
     badgeText: String,
-    badgeFg: Color,
-    badgeBg: Color,
+    tone: DawnBadgeTone,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(end = 2.dp),
+            tint = DawnPalette.textSecondary(),
+            modifier = Modifier.size(18.dp),
         )
         Text(
             text = label,
-            style = DawnTextStyles.controlLabelMedium,
-            color = MaterialTheme.colorScheme.onSurface,
+            style = DawnTextStyles.rowTitle.copy(fontSize = 14.5.sp),
+            color = DawnPalette.textPrimary(),
             modifier = Modifier.weight(1f),
         )
-        Text(
+        DawnStatusBadge(
             text = badgeText,
-            style = DawnTextStyles.fieldLabel,
-            color = badgeFg,
-            modifier = Modifier
-                .clip(RoundedCornerShape(DawnCorners.chip))
-                .background(badgeBg)
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+            tone = tone,
         )
     }
 }
@@ -683,6 +695,7 @@ fun HyRuntimeInstallCard(
     var probe by remember { mutableStateOf<HyRuntimeProbeSnapshot?>(null) }
     var isProbing by remember { mutableStateOf(showProbeReadout) }
     var probeRetryNonce by remember { mutableIntStateOf(0) }
+    var advancedExpanded by remember { mutableStateOf(false) }
 
     // Reconcile UI installed state with real persisted HyRuntimeInstaller metadata off main thread.
     LaunchedEffect(installer) {
@@ -1000,13 +1013,14 @@ fun HyRuntimeInstallCard(
         }
 
         Surface(
-            color = DawnPalette.cardBg(),
-            shape = RoundedCornerShape(DawnCorners.card),
-            border = BorderStroke(0.75.dp, DawnPalette.hairline()),
+            color = DawnPalette.bgSurface(),
+            shape = RoundedCornerShape(DawnCorners.groupCard),
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
+                modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(
@@ -1029,13 +1043,13 @@ fun HyRuntimeInstallCard(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = stringResource(R.string.app_hyruntime_card_title),
-                            style = DawnTextStyles.dialogTitle,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            style = DawnTextStyles.rowTitle.copy(fontSize = 16.sp),
+                            color = DawnPalette.textPrimary(),
                         )
                         Text(
                             text = stringResource(R.string.app_hyruntime_card_subtitle),
-                            style = DawnTextStyles.caption,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = DawnTextStyles.captionText,
+                            color = DawnPalette.textSecondary(),
                         )
                     }
                 }
@@ -1077,26 +1091,11 @@ fun HyRuntimeInstallCard(
                         )
                         Text(
                             text = stringResource(R.string.app_hyruntime_custom_https_note),
-                            style = DawnTextStyles.caption,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = DawnTextStyles.captionText,
+                            color = DawnPalette.textSecondary(),
                         )
                     }
                 }
-
-                DawnTextField(
-                    value = manifestUrl,
-                    onValueChange = {
-                        manifestUrl = it
-                        HyRuntimePreferences.setManifestUrl(appContext, it)
-                        if (installState is HyRuntimeInstallState.Error) {
-                            installState = HyRuntimeInstallState.Idle
-                        }
-                    },
-                    label = stringResource(R.string.app_hyruntime_manifest_label),
-                    placeholder = stringResource(R.string.app_hyruntime_manifest_placeholder),
-                    enabled = !isBusy,
-                    modifier = Modifier.fillMaxWidth(),
-                )
 
                 // Progress bar & live byte readout
                 val rawProgress = when (val s = installState) {
@@ -1197,48 +1196,41 @@ fun HyRuntimeInstallCard(
                     }
                 }
 
-                // SHA-256 verification badge
-                val shaPassed = installState is HyRuntimeInstallState.Verified
-                val shaChecking = installState is HyRuntimeInstallState.Verifying
-                val shaText = when (val s = installState) {
-                    is HyRuntimeInstallState.Verified -> if (s.shaPreview.isNotBlank()) {
-                        stringResource(R.string.app_hyruntime_sha_passed, s.shaPreview)
-                    } else {
-                        stringResource(R.string.app_hyruntime_status_verified)
+                // Verification badge (shown only during verifying / verified — hidden in idle)
+                if (installState is HyRuntimeInstallState.Verifying || installState is HyRuntimeInstallState.Verified) {
+                    val shaPassed = installState is HyRuntimeInstallState.Verified
+                    val shaText = when (val s = installState) {
+                        is HyRuntimeInstallState.Verified -> if (s.shaPreview.isNotBlank()) {
+                            stringResource(R.string.app_hyruntime_sha_passed, s.shaPreview)
+                        } else {
+                            stringResource(R.string.app_hyruntime_status_verified)
+                        }
+                        is HyRuntimeInstallState.Verifying -> stringResource(R.string.app_hyruntime_sha_checking, s.shaPreview)
+                        else -> ""
                     }
-                    is HyRuntimeInstallState.Verifying -> stringResource(R.string.app_hyruntime_sha_checking, s.shaPreview)
-                    else -> stringResource(R.string.app_hyruntime_sha_pending)
-                }
-                val shaBg = when {
-                    shaPassed -> DawnPalette.successSoft()
-                    shaChecking -> DawnPalette.accentSoft()
-                    else -> DawnPalette.trackBg()
-                }
-                val shaFg = when {
-                    shaPassed -> DawnPalette.success()
-                    shaChecking -> DawnPalette.accent()
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(DawnCorners.chip))
-                        .background(shaBg)
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.VerifiedUser,
-                        contentDescription = null,
-                        tint = shaFg,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = shaText,
-                        style = DawnTextStyles.mono,
-                        color = shaFg,
-                    )
+                    val shaBg = if (shaPassed) DawnPalette.successSoft() else DawnPalette.accentSoft()
+                    val shaFg = if (shaPassed) DawnPalette.success() else DawnPalette.accent()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(DawnCorners.chip))
+                            .background(shaBg)
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.VerifiedUser,
+                            contentDescription = null,
+                            tint = shaFg,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = shaText,
+                            style = DawnTextStyles.mono,
+                            color = shaFg,
+                        )
+                    }
                 }
 
                 // Inline error banner with retry action
@@ -1336,11 +1328,31 @@ fun HyRuntimeInstallCard(
                     }
                 }
 
-                Text(
-                    text = stringResource(R.string.app_hyruntime_runtime_note),
-                    style = DawnTextStyles.caption,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                DawnProcessToggleRow(
+                    label = stringResource(R.string.app_hyruntime_advanced_toggle),
+                    expanded = advancedExpanded,
+                    onToggle = { advancedExpanded = !advancedExpanded },
+                ) {
+                    DawnTextField(
+                        value = manifestUrl,
+                        onValueChange = {
+                            manifestUrl = it
+                            HyRuntimePreferences.setManifestUrl(appContext, it)
+                            if (installState is HyRuntimeInstallState.Error) {
+                                installState = HyRuntimeInstallState.Idle
+                            }
+                        },
+                        label = stringResource(R.string.app_hyruntime_manifest_label),
+                        placeholder = stringResource(R.string.app_hyruntime_manifest_placeholder),
+                        enabled = !isBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = stringResource(R.string.app_hyruntime_runtime_note),
+                        style = DawnTextStyles.captionText,
+                        color = DawnPalette.textSecondary(),
+                    )
+                }
             }
         }
     }
