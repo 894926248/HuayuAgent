@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hyzuku_admin_label">Hyzuku 设备管理员</string>
+    <string name="hyzuku_admin_description">花雨智能体内置的官方 DevicePolicyManager 控制通道。</string>
+</resources>

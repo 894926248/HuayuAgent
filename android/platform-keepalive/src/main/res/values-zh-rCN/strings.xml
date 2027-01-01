@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hy_keepalive_channel_name">智能体后台任务</string>
+    <string name="hy_keepalive_channel_desc">保障活跃智能体任务与定时自动化可靠执行。</string>
+    <string name="hy_keepalive_notification_title">花雨智能体运行中</string>
+    <string name="hy_keepalive_notification_idle">等待定时自动化唤醒</string>
+    <string name="hy_keepalive_notification_active">活跃任务数：%1$d</string>
+    <string name="hy_vivo_guide_battery_title">忽略电池优化</string>
+    <string name="hy_vivo_guide_battery_desc">允许花雨智能体在长时工具循环和定时唤醒期间保持后台存活。</string>
+    <string name="hy_vivo_guide_exact_alarm_title">允许精准闹钟</string>
+    <string name="hy_vivo_guide_exact_alarm_desc">用于通过 AlarmManager 精准触发 Cron 与一次性自动化任务。</string>
+    <string name="hy_vivo_guide_autostart_title">允许自启动与后台高耗电</string>
+    <string name="hy_vivo_guide_autostart_desc">在 Vivo OriginOS 中，请为花雨智能体开启“自启动”和“允许后台高耗电”。</string>
+    <string name="hy_vivo_guide_lock_title">在最近任务中锁定</string>
+    <string name="hy_vivo_guide_lock_desc">在最近任务界面下拉花雨智能体卡片并锁定，防止被系统后台清理。</string>
+</resources>

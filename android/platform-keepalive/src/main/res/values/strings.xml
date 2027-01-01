@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hy_keepalive_channel_name">Agent Background Tasks</string>
+    <string name="hy_keepalive_channel_desc">Keeps active agent runs and scheduled automations alive reliably.</string>
+    <string name="hy_keepalive_notification_title">HuayuAgent active</string>
+    <string name="hy_keepalive_notification_idle">Ready for scheduled automations</string>
+    <string name="hy_keepalive_notification_active">Active tasks: %1$d</string>
+    <string name="hy_vivo_guide_battery_title">Ignore battery optimizations</string>
+    <string name="hy_vivo_guide_battery_desc">Allow HuayuAgent to stay active during long tool loops and scheduled wakeups.</string>
+    <string name="hy_vivo_guide_exact_alarm_title">Allow exact alarms</string>
+    <string name="hy_vivo_guide_exact_alarm_desc">Required for precise Cron and one-shot automation triggers via AlarmManager.</string>
+    <string name="hy_vivo_guide_autostart_title">Allow autostart and background power</string>
+    <string name="hy_vivo_guide_autostart_desc">On Vivo OriginOS, enable Autostart and High Background Power Usage for HuayuAgent.</string>
+    <string name="hy_vivo_guide_lock_title">Lock in recents</string>
+    <string name="hy_vivo_guide_lock_desc">Swipe down on the HuayuAgent card in Recents to lock it against background cleanup.</string>
+</resources>
