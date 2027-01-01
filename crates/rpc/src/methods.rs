@@ -58,8 +58,8 @@ methods! {
     "bot.templates.apply" Admin true Beta Apply {id:BotId,template:String,revision:u64}
     "bot.templates.autofill" Admin false Beta Autofill {id:BotId,template:String,revision:u64}
     "catalog.list" Admin false Beta Catalog {}
-    "catalog.sync" Admin true Beta Sync {revision:u64}
-    "catalog.override" Admin true Beta Override {revision:u64,id:String,fields:Option<Fields>}
+    "catalog.sync" Admin true Beta Sync {revision:u64,digest:Option<crate::Sha256Digest>,expected_digest:Option<crate::Sha256Digest>}
+    "catalog.override" Admin true Beta Override {revision:u64,digest:Option<crate::Sha256Digest>,id:String,fields:Option<Fields>}
     "channel.list" Admin false Beta Channels {}
     "channel.upsert" Admin true Beta ChannelUpsert {channel:Channel}
     "channel.delete" Admin true Beta ChannelDelete {id:ScopeId}

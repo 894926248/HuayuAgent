@@ -12,7 +12,7 @@ mod routes;
 mod tests;
 
 use ErrorCode::*;
-pub use catalog::{CatalogSource, ModelsDev, SOURCE, Snapshot};
+pub use catalog::{CatalogPlan, CatalogSource, ModelsDev, SOURCE, Snapshot, Validator};
 pub use config::ConfigStore;
 use huayu_agent_artifacts::{Sha256Digest, sha256_bytes};
 use huayu_agent_events::BatchCursor;
@@ -67,6 +67,64 @@ pub struct PackageEvidence {
     pub verified_signer: Sha256Digest,
 }
 
+impl PackageEvidence {
+    /// Use the package digest from an authenticated manifest and the installed
+    /// certificate pin. The platform must verify the APK signature before passing DER.
+    pub fn measure(
+        expected_sha256: Sha256Digest,
+        pinned_signer: Sha256Digest,
+        apk: &[u8],
+        signer_der: &[u8],
+    ) -> Result<Self> {
+        if apk.is_empty() || signer_der.is_empty() {
+            return Err(InvalidArgument);
+        }
+        let evidence = Self {
+            expected_sha256,
+            pinned_signer,
+            actual_sha256: sha256_bytes(apk),
+            verified_signer: sha256_bytes(signer_der),
+        };
+        evidence.verify()?;
+        Ok(evidence)
+    }
+    fn verify(&self) -> Result<()> {
+        if self.expected_sha256.constant_time_eq(&self.actual_sha256)
+            & self.pinned_signer.constant_time_eq(&self.verified_signer)
+        {
+            Ok(())
+        } else {
+            Err(PermissionDenied)
+        }
+    }
+}
+
+/// Validate the whole signed source list before any I/O. HTTP is only for local bridges.
+pub fn mirror_order(raw: &[&str]) -> Result<Vec<reqwest::Url>> {
+    let mut seen = std::collections::BTreeSet::new();
+    raw.iter()
+        .map(|s| {
+            let url = reqwest::Url::parse(s).map_err(|_| InvalidArgument)?;
+            let local = url.host_str() == Some("localhost")
+                || url.host_str().is_some_and(|host| {
+                    host.trim_matches(['[', ']'])
+                        .parse::<std::net::IpAddr>()
+                        .is_ok_and(|ip| ip.is_loopback())
+                });
+            if !(url.scheme() == "https" || url.scheme() == "http" && local)
+                || !url.username().is_empty()
+                || url.password().is_some()
+                || url.query().is_some()
+                || url.fragment().is_some()
+                || !seen.insert(url.clone())
+            {
+                return Err(InvalidArgument);
+            }
+            Ok(url)
+        })
+        .collect()
+}
+
 pub struct Message {
     pub chat_id: ChatId,
     pub bot_id: BotId,
@@ -113,6 +171,9 @@ pub trait Host: Send + Sync {
         mutation: &Mutation,
     ) -> std::result::Result<Value, AttemptError>;
     /// Resolve only configured signed sources, not arbitrary caller-provided URLs.
+    fn mirror_url(&self, _id: &ScopeId) -> Result<String> {
+        Err(BridgeUnavailable)
+    }
     fn probe_mirror(&self, id: &ScopeId) -> Result<Duration>;
     fn set_mirror(&self, id: Option<&ScopeId>, mutation: &Mutation) -> Result<()>;
     fn package_evidence(&self, id: &ArtifactId) -> Result<PackageEvidence>;
@@ -187,29 +248,27 @@ impl CoreRpc {
     }
     pub fn call_json(&self, trusted_plane: AuthzPlane, input: &str) -> String {
         let mut request_id = None;
+        let problem = |code| json!(ProblemDetails::new(code));
         let response = serde_json::from_str::<Request>(input)
-            .map_err(|_| InvalidArgument)
+            .map_err(|_| problem(InvalidArgument))
             .and_then(|request| {
                 request_id = Some(request.request_id.clone());
-                self.dispatch(trusted_plane, request)
+                if request.plane != trusted_plane { return Err(problem(PermissionDenied)); }
+                if request.protocol != PROTOCOL_ID { return Err(problem(InvalidArgument)); }
+                // A method lookup failure is distinct from a missing domain resource.
+                let method = Self::methods().find(|m| m.name == request.method).ok_or_else(||
+                    json!({"type":"urn:huayu-agent:problem:UNKNOWN_METHOD","title":"UNKNOWN_METHOD","code":"UNKNOWN_METHOD","status":404,"retryable":false,"detail":"Unknown RPC method"})
+                )?;
+                self.dispatch(method, request).map_err(problem)
             });
         let (result, problem, cursor) = match response {
             Ok(reply) => (reply.result, None, reply.next_cursor),
-            Err(code) => (Value::Null, Some(ProblemDetails::new(code)), None),
+            Err(details) => (Value::Null, Some(details), None),
         };
         json!({"protocol":PROTOCOL_ID,"requestId":request_id,"ok":problem.is_none(),"result":result,"problem":problem,"nextCursor":cursor}).to_string()
     }
-    fn dispatch(&self, trusted: AuthzPlane, r: Request) -> Result<Reply> {
-        if r.plane != trusted {
-            return Err(PermissionDenied);
-        }
-        if r.protocol != PROTOCOL_ID {
-            return Err(InvalidArgument);
-        }
-        let method = Self::methods()
-            .find(|m| m.name == r.method)
-            .ok_or(NotFound)?;
-        if method.plane != trusted {
+    fn dispatch(&self, method: &Method, r: Request) -> Result<Reply> {
+        if method.plane != r.plane {
             return Err(PermissionDenied);
         }
         let mutation = if method.mutation {
@@ -218,7 +277,7 @@ impl CoreRpc {
                 &serde_json::to_vec(&(&r.method, &r.params)).map_err(|_| InternalError)?,
             );
             Some(Mutation {
-                plane: trusted,
+                plane: method.plane,
                 key,
                 digest,
             })
@@ -331,35 +390,34 @@ impl CoreRpc {
             }
             Verify { package_id } => {
                 let e = self.host.package_evidence(&package_id)?;
-                if !(e.expected_sha256.constant_time_eq(&e.actual_sha256)
-                    & e.pinned_signer.constant_time_eq(&e.verified_signer))
-                {
-                    return Err(PermissionDenied);
-                }
+                e.verify()?;
                 return Ok(
                     json!({"verified":true,"sha256":e.actual_sha256,"signer":e.verified_signer}),
                 );
             }
             Mirror { candidates } => {
-                let mut fastest = None;
+                let urls = candidates
+                    .iter()
+                    .map(|id| self.host.mirror_url(id))
+                    .collect::<Result<Vec<_>>>()?;
+                mirror_order(&urls.iter().map(String::as_str).collect::<Vec<_>>())?;
+                let mut available = Vec::new();
                 for id in &candidates {
                     match self.host.probe_mirror(id) {
-                        Ok(latency) => {
-                            if fastest.is_none_or(|(best, _)| latency < best) {
-                                fastest = Some((latency, id))
-                            }
-                        }
+                        Ok(latency) => available.push((latency, id)),
                         Err(e) if e.retryable() => continue,
                         Err(e) => return Err(e),
                     }
                 }
-                if !candidates.is_empty() && fastest.is_none() {
+                if !candidates.is_empty() && available.is_empty() {
                     return Err(ProviderUnavailable);
                 }
-                let selected = fastest.map(|(_, id)| id);
+                available.sort_by_key(|(latency, _)| *latency);
+                let order: Vec<_> = available.into_iter().map(|(_, id)| id).collect();
+                let selected = order.first().copied();
                 self.host
                     .set_mirror(selected, mutation.ok_or(InternalError)?)?;
-                return Ok(json!({"mirror":selected}));
+                return Ok(json!({"mirror":selected,"order":order}));
             }
             Send {
                 chat_id,
@@ -428,17 +486,28 @@ impl CoreRpc {
         const CATALOG: &str = "catalog";
         if matches!(call, Catalog {} | Sync { .. } | Override { .. }) {
             let (version, mut catalog) = self.store.load::<catalog::Catalog>(CATALOG)?;
+            if let Sync { digest, .. } | Override { digest, .. } = &call
+                && digest.is_some()
+                && *digest != catalog.digest
+            {
+                return Err(InvalidStateTransition);
+            }
             match call {
-                Catalog {} => return Ok(catalog.list()),
-                Sync { revision } => {
+                Catalog {} => return Ok(catalog.list(self.clock.unix_ms())),
+                Sync {
+                    revision,
+                    expected_digest,
+                    ..
+                } => {
                     catalog.check(revision)?;
-                    let snapshot = self.source.fetch()?;
-                    catalog.sync(snapshot, self.clock.unix_ms())?;
+                    let snapshot = self.source.fetch(catalog.validator.as_ref())?;
+                    catalog.sync(snapshot, self.clock.unix_ms(), expected_digest)?;
                 }
                 Override {
                     revision,
                     id,
                     fields,
+                    ..
                 } => {
                     catalog.check(revision)?;
                     catalog.fresh(self.clock.unix_ms())?;
@@ -452,7 +521,7 @@ impl CoreRpc {
                 None,
                 &catalog,
                 Some(mutation.ok_or(InternalError)?),
-                json!({"revision":catalog.revision}),
+                json!({"revision":catalog.revision,"digest":catalog.digest}),
             );
         }
         let mut dependency = None;
@@ -563,7 +632,13 @@ impl CoreRpc {
     }
     fn send(&self, message: Message, attempts: Vec<Attempt>, mutation: &Mutation) -> Result<Value> {
         let mut failure = RateLimited;
+        let mut unsupported = None;
         for attempt in attempts {
+            if unsupported.as_ref().is_some_and(|(channel, protocol)| {
+                channel == &attempt.channel && *protocol == attempt.protocol
+            }) {
+                continue;
+            }
             let now = self.clock.unix_ms();
             if self
                 .cooling
@@ -577,7 +652,10 @@ impl CoreRpc {
             match self.host.send(&message, &attempt, mutation) {
                 Ok(reply) => return Ok(reply),
                 Err(AttemptError::Failed(e)) => return Err(e),
-                Err(AttemptError::UnsupportedProtocol) => failure = ProviderUnavailable,
+                Err(AttemptError::UnsupportedProtocol) => {
+                    unsupported = Some((attempt.channel, attempt.protocol));
+                    failure = ProviderUnavailable;
+                }
                 Err(
                     AttemptError::RateLimited { retry_at_ms }
                     | AttemptError::BalanceExhausted { retry_at_ms },
