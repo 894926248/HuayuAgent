@@ -370,7 +370,7 @@ impl HuayuAgentEngine {
 | `design-dawn` | 无业务依赖 | 对齐权威控件库 [`DawnUI`](https://dawnui.csuyincs.dpdns.org/) 与 HuayuOS `android-client-v2`：`DawnPalette`、`DawnTypography`、`DawnControls.kt`、`DawnTopBarControls.kt`、`DawnOverlayControls.kt`（统一 Token、弹簧曲线 `cubic-bezier(.34, 1.56, .64, 1)` 与微交互状态机：原地加载/成功/报错按钮、滑块分段器、触感输入框、内联错误条；严禁退回粗糙默认控件或深蓝黑套娃） |
 | `core-bridge` | 契约层无业务依赖；运行时层绑定 `uniffi.huayu_agent_core` + `libhuayu_agent_core.so` | 分两子包解耦：`contracts/`（Wave 1 交付 `CoreRpcClient`、`HostBridgePort`、`SecretStore`、`AlarmSchedulerPort`、`WakeLockPort`、`ExternalBridgePort` 契约桩，零 `.so` 依赖）与 `runtime/` + `uniffi/` + `jniLibs/`（Wave 3 交付真实绑定与 Android Keystore AES-GCM 实现） |
 | `feature-chat` | `design-dawn`, `core-bridge` | 多模型流式对话、推理块折叠、附件选择、Tool Loop 卡片、取消/重试 |
-| `feature-items` | `design-dawn`, `core-bridge` | `Bot` / `Chat` 列表、`Item` 任务卡状态机、`Needs you` 多题单选/多选/推荐/自定义决策卡 |
+| `feature-items` | `design-dawn`, `core-bridge` | **`Project` 项目创建与切换区（对位 WorkBuddy「云电脑」入口位）**、`Bot` / `Chat` 列表、`Item` 任务卡状态机、`Needs you` 多题单选/多选/推荐/自定义决策卡 |
 | `feature-workers` | `design-dawn`, `core-bridge` | 子代理并发视图、独立上下文抽屉、消息时间线、级联取消确认 |
 | `feature-automations` | `design-dawn`, `core-bridge` | 事件 / Cron / `--once` 规则编辑、**动作模式切换（通知模型 / 定时脚本 / 脚本触发模型）**、执行历史、下一次唤醒预览 |
 | `feature-artifacts` | `design-dawn`, `core-bridge` | 产物索引列表、Markdown / 代码 / Diff / 图片本地预览与 SAF 导出 |
@@ -433,7 +433,7 @@ impl HuayuAgentEngine {
 | :--- | :--- | :--- | :--- | :--- |
 | **W3-A `core-rpc` 唯一门面** | `crates/rpc/*` | W1-C, W2-A~F | 全部方法表端到端单测 + `AuthzPlane` 越权拦截 + Golden Schema 快照 | `6.3 med` 内核 |
 | **W3-B UniFFI + 构建脚本 + `core-bridge` 运行时实现** | `crates/ffi/*`, `scripts/build-rust-android.ps1`, `android/core-bridge/src/main/jniLibs/*`, `android/core-bridge/src/main/java/uniffi/*`, `android/core-bridge/src/main/kotlin/com/huayu/agent/bridge/runtime/*` | W3-A, W1-D | `.so` AArch64 `0x4000` 对齐 + 仅 `libdl/libm/libc` + Kotlin 绑定与 `W1-D` 契约实现编译通过 | `6.3 med` 内核 |
-| **W3-C Android 业务特性 UI** | `android/app/*`, `android/feature-chat/*`, `android/feature-items/*`, `android/feature-workers/*`, `android/feature-automations/*`, `android/feature-artifacts/*` | W3-B, W2-G | 零硬编码文案（`zh-CN`/`en-US`）+ **整体信息架构/布局参考 WorkBuddy（克制清爽的会话+任务工作台），控件 100% 使用 `DawnUI`（`design-dawn`）** + 实窗截图视觉验收通过 | `Helium` 并行 |
+| **W3-C Android 业务特性 UI** | `android/app/*`, `android/feature-chat/*`, `android/feature-items/*`, `android/feature-workers/*`, `android/feature-automations/*`, `android/feature-artifacts/*` | W3-B, W2-G | 零硬编码文案（`zh-CN`/`en-US`）+ **整体布局参考 WorkBuddy，原「云电脑」区域替换为「项目（Projects）」创建与切换入口**，控件 100% 使用 `DawnUI`（`design-dawn`） + 实窗截图视觉验收通过 | `Helium` 并行 |
 | **W3-D `debug-api` 与真机 Bench** | `android/debug-api/*`, `scripts/huayu_agent_ctl.py`, `scripts/huayu_agent_bench.py` | W3-B | Release 五击+凭据门禁单测 + 7 个标准场景跑通 + 120Hz `FrameMetrics` 归因落档 | `6.3 med` 内核 |
 
 ---
