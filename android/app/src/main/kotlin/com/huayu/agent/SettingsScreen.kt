@@ -9,15 +9,20 @@ import android.os.Build
 import android.os.Environment
 import android.os.SystemClock
 import android.provider.Settings
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,11 +44,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,11 +74,23 @@ import com.huayu.agent.design.DawnDialog
 import com.huayu.agent.design.DawnGhostButton
 import com.huayu.agent.design.DawnIconBadge
 import com.huayu.agent.design.DawnInlineErrorBanner
+import com.huayu.agent.design.DawnMotion
 import com.huayu.agent.design.DawnPalette
 import com.huayu.agent.design.DawnSegmentedControl
 import com.huayu.agent.design.DawnSwitchRow
 import com.huayu.agent.design.DawnTextField
 import com.huayu.agent.design.DawnTextStyles
+import com.huayu.agent.platform.exec.HyCliCatalog
+import com.huayu.agent.platform.exec.HyCliCatalogEntry
+import com.huayu.agent.platform.exec.HyCliError
+import com.huayu.agent.platform.exec.HyCliErrorCode
+import com.huayu.agent.platform.exec.HyCliInstallMetadata
+import com.huayu.agent.platform.exec.HyCliInstallState
+import com.huayu.agent.platform.exec.HyCliInstaller
+import com.huayu.agent.platform.exec.HyCliMirrorConfig
+import com.huayu.agent.platform.exec.HyCliProgress
+import com.huayu.agent.platform.exec.HyCliStatus
+import com.huayu.agent.platform.exec.HyCliUninstallResult
 import com.huayu.agent.platform.exec.HyExecBackendKind
 import com.huayu.agent.platform.hyzuku.HyzukuEngine
 import com.huayu.agent.platform.hyzuku.PrivilegeSnapshot
@@ -80,8 +99,12 @@ import com.huayu.agent.platform.hyzuku.WirelessPairingTarget
 import com.huayu.agent.platform.keepalive.KeepAliveGuideStep
 import com.huayu.agent.platform.keepalive.VivoKeepAliveGuide
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class AppLanguageChoice {
     System,
@@ -113,41 +136,48 @@ private data class AccountProfileItem(
     val cooldownLabel: String? = null,
 )
 
-/** Declarative official CLI metadata aligned with `crates/rpc/src/accounts.rs`. Zero bundled binaries. */
+/** Per-CLI UI state backed strictly by [HyCliInstaller] with zero secret material. */
 @Immutable
-private data class OfficialCliInstaller(
-    val id: String,
-    val officialUrl: String,
-    val npmPackage: String?,
-)
+private data class CliRowUiState(
+    val installState: HyCliInstallState = HyCliInstallState.Idle,
+    val status: HyCliStatus? = null,
+    val metadata: HyCliInstallMetadata? = null,
+    val progressFraction: Float = 0f,
+    val checking: Boolean = false,
+    val uninstalling: Boolean = false,
+    val cancelling: Boolean = false,
+    val missingRuntime: Boolean = false,
+    val errorMessage: String? = null,
+    val notice: String? = null,
+) {
+    val isInstallingOrUpgrading: Boolean
+        get() = installState is HyCliInstallState.ResolvingBackend ||
+            installState is HyCliInstallState.Downloading ||
+            installState is HyCliInstallState.Installing ||
+            installState is HyCliInstallState.Verifying
 
-private val OfficialCliInstallers = listOf(
-    OfficialCliInstaller(
-        id = "agy",
-        officialUrl = "https://antigravity.google/cli",
-        npmPackage = null,
-    ),
-    OfficialCliInstaller(
-        id = "codex",
-        officialUrl = "https://developers.openai.com/codex/cli/",
-        npmPackage = "@openai/codex",
-    ),
-    OfficialCliInstaller(
-        id = "claude",
-        officialUrl = "https://claude.ai/install.sh",
-        npmPackage = null,
-    ),
-    OfficialCliInstaller(
-        id = "gemini",
-        officialUrl = "https://geminicli.com/",
-        npmPackage = "@google/gemini-cli",
-    ),
-    OfficialCliInstaller(
-        id = "opencode",
-        officialUrl = "https://opencode.ai/install",
-        npmPackage = null,
-    ),
-)
+    val isBusy: Boolean
+        get() = isInstallingOrUpgrading || checking || uninstalling
+
+    val installedVersion: String?
+        get() = when {
+            status is HyCliStatus.Installed -> status.version
+            installState is HyCliInstallState.Installed -> installState.metadata.version
+            metadata != null -> metadata.version
+            else -> null
+        }
+
+    val activeBackend: HyExecBackendKind?
+        get() = when {
+            status is HyCliStatus.Installed -> status.backend
+            installState is HyCliInstallState.Installed -> installState.metadata.backend
+            installState is HyCliInstallState.Downloading -> installState.backend
+            installState is HyCliInstallState.Installing -> installState.backend
+            installState is HyCliInstallState.Verifying -> installState.backend
+            metadata != null -> metadata.backend
+            else -> null
+        }
+}
 
 @Immutable
 private data class AppVersionInfo(
@@ -161,6 +191,7 @@ fun SettingsScreen(
     onSelectLanguage: (AppLanguageChoice) -> Unit,
     hyzukuEngine: HyzukuEngine,
     vivoKeepAliveGuide: VivoKeepAliveGuide,
+    cliInstaller: HyCliInstaller,
     onOpenBrowser: () -> Unit,
     mirrorSource: HyMirrorSourceChoice = HyMirrorSourceChoice.Official,
     onMirrorSourceChange: (HyMirrorSourceChoice) -> Unit = {},
@@ -214,7 +245,25 @@ fun SettingsScreen(
             ),
         )
     }
-    var selectedCliPlan by remember { mutableStateOf<OfficialCliInstaller?>(null) }
+    var selectedCliPlan by remember { mutableStateOf<HyCliCatalogEntry?>(null) }
+    val cliStates = remember { mutableStateMapOf<String, CliRowUiState>() }
+    val cliCancelFlags = remember { mutableMapOf<String, AtomicBoolean>() }
+    val cliMirrorConfig = remember(mirrorSource, customMirrorUrl) {
+        HyCliMirrorConfig(
+            preferChinaMirror = mirrorSource == HyMirrorSourceChoice.CnMirror,
+            customRegistryUrl = if (mirrorSource == HyMirrorSourceChoice.Custom) {
+                customMirrorUrl.trim().takeIf { it.isNotEmpty() }
+            } else {
+                null
+            },
+        )
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            cliCancelFlags.values.forEach { it.set(true) }
+        }
+    }
 
     // Hyzuku state
     var privilegeSnapshot by remember { mutableStateOf<PrivilegeSnapshot?>(null) }
@@ -248,11 +297,211 @@ fun SettingsScreen(
     val debugErrAuthTemplate = stringResource(R.string.app_debug_error_auth)
     val debugErrNoActivity = stringResource(R.string.app_debug_error_no_activity)
     val debugRevokedNote = stringResource(R.string.app_debug_revoked_note)
+    val cliNoticeUninstalledTemplate = stringResource(R.string.app_cli_notice_uninstalled)
+    val cliNoticeCancelled = stringResource(R.string.app_cli_notice_cancelled)
+    val cliNoticeNotInstalled = stringResource(R.string.app_cli_notice_not_installed)
+    val cliErrorFallbackTemplate = stringResource(R.string.app_cli_error_fallback)
+    val cliErrorWithExitTemplate = stringResource(R.string.app_cli_error_with_exit)
 
     LaunchedEffect(Unit) {
         storageGranted = hasAllFilesAccess()
         guideSteps = vivoKeepAliveGuide.buildGuideSteps()
         privilegeSnapshot = hyzukuEngine.querySnapshot()
+    }
+
+    LaunchedEffect(cliInstaller) {
+        val loaded = withContext(Dispatchers.IO) {
+            HyCliCatalog.entries.associate { entry ->
+                entry.id to cliInstaller.loadMetadata(entry.id)
+            }
+        }
+        loaded.forEach { (cliId, meta) ->
+            val current = cliStates[cliId] ?: CliRowUiState()
+            if (current.metadata == null && meta != null) {
+                cliStates[cliId] = current.copy(metadata = meta)
+            }
+        }
+    }
+
+    fun launchCliInstallOrUpgrade(entry: HyCliCatalogEntry, isUpgrade: Boolean) {
+        val current = cliStates[entry.id] ?: CliRowUiState()
+        if (current.isBusy) return
+        val cancelFlag = AtomicBoolean(false)
+        cliCancelFlags[entry.id] = cancelFlag
+        cliStates[entry.id] = current.copy(
+            installState = HyCliInstallState.ResolvingBackend(entry.id),
+            progressFraction = 0.05f,
+            cancelling = false,
+            missingRuntime = false,
+            errorMessage = null,
+            notice = null,
+        )
+        scope.launch {
+            val progressChannel = Channel<HyCliProgress>(Channel.UNLIMITED)
+            val collector = launch {
+                for (progress in progressChannel) {
+                    val prev = cliStates[entry.id] ?: CliRowUiState()
+                    cliStates[entry.id] = applyCliProgress(
+                        previous = prev,
+                        progress = progress,
+                        noticeCancelled = cliNoticeCancelled,
+                        errorFallbackTemplate = cliErrorFallbackTemplate,
+                        errorWithExitTemplate = cliErrorWithExitTemplate,
+                    )
+                }
+            }
+            val finalState = try {
+                withContext(Dispatchers.IO) {
+                    if (isUpgrade) {
+                        cliInstaller.upgrade(
+                            cliId = entry.id,
+                            mirrorConfig = cliMirrorConfig,
+                            onProgress = { progressChannel.trySend(it) },
+                            isCancelled = { cancelFlag.get() },
+                        )
+                    } else {
+                        cliInstaller.install(
+                            cliId = entry.id,
+                            mirrorConfig = cliMirrorConfig,
+                            onProgress = { progressChannel.trySend(it) },
+                            isCancelled = { cancelFlag.get() },
+                        )
+                    }
+                }
+            } finally {
+                progressChannel.close()
+                collector.join()
+                cliCancelFlags.remove(entry.id)
+            }
+            val latest = cliStates[entry.id] ?: CliRowUiState()
+            cliStates[entry.id] = applyCliTerminalState(
+                previous = latest,
+                finalState = finalState,
+                noticeCancelled = cliNoticeCancelled,
+                errorFallbackTemplate = cliErrorFallbackTemplate,
+                errorWithExitTemplate = cliErrorWithExitTemplate,
+            )
+        }
+    }
+
+    fun launchCliCheckStatus(entry: HyCliCatalogEntry) {
+        val current = cliStates[entry.id] ?: CliRowUiState()
+        if (current.isBusy) return
+        cliStates[entry.id] = current.copy(
+            checking = true,
+            missingRuntime = false,
+            errorMessage = null,
+            notice = null,
+        )
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                cliInstaller.checkStatus(entry.id)
+            }
+            val prev = cliStates[entry.id] ?: CliRowUiState()
+            cliStates[entry.id] = when (result) {
+                is HyCliStatus.Installed -> prev.copy(
+                    checking = false,
+                    status = result,
+                    metadata = result.metadata ?: prev.metadata,
+                    missingRuntime = false,
+                    errorMessage = null,
+                    notice = null,
+                )
+                is HyCliStatus.NotInstalled -> prev.copy(
+                    checking = false,
+                    status = result,
+                    metadata = null,
+                    installState = HyCliInstallState.Idle,
+                    progressFraction = 0f,
+                    missingRuntime = false,
+                    errorMessage = null,
+                    notice = cliNoticeNotInstalled,
+                )
+                is HyCliStatus.MissingRuntime -> prev.copy(
+                    checking = false,
+                    status = result,
+                    missingRuntime = true,
+                    errorMessage = result.message,
+                    notice = null,
+                )
+                is HyCliStatus.UnknownCli -> prev.copy(
+                    checking = false,
+                    status = result,
+                    missingRuntime = false,
+                    errorMessage = String.format(Locale.getDefault(), cliErrorFallbackTemplate, HyCliErrorCode.UNKNOWN_CLI.name),
+                    notice = null,
+                )
+                is HyCliStatus.Error -> prev.copy(
+                    checking = false,
+                    status = result,
+                    missingRuntime = result.error.code == HyCliErrorCode.MISSING_RUNTIME,
+                    errorMessage = formatCliError(result.error, cliErrorFallbackTemplate, cliErrorWithExitTemplate),
+                    notice = null,
+                )
+            }
+        }
+    }
+
+    fun launchCliUninstall(entry: HyCliCatalogEntry) {
+        val current = cliStates[entry.id] ?: CliRowUiState()
+        if (current.isBusy) return
+        val cancelFlag = AtomicBoolean(false)
+        cliCancelFlags[entry.id] = cancelFlag
+        cliStates[entry.id] = current.copy(
+            uninstalling = true,
+            cancelling = false,
+            missingRuntime = false,
+            errorMessage = null,
+            notice = null,
+        )
+        scope.launch {
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    cliInstaller.uninstall(
+                        cliId = entry.id,
+                        isCancelled = { cancelFlag.get() },
+                    )
+                }
+            } finally {
+                cliCancelFlags.remove(entry.id)
+            }
+            val prev = cliStates[entry.id] ?: CliRowUiState()
+            cliStates[entry.id] = when (result) {
+                is HyCliUninstallResult.Success -> prev.copy(
+                    uninstalling = false,
+                    cancelling = false,
+                    installState = HyCliInstallState.Idle,
+                    status = HyCliStatus.NotInstalled(entry.id),
+                    metadata = null,
+                    progressFraction = 0f,
+                    missingRuntime = false,
+                    errorMessage = null,
+                    notice = String.format(Locale.getDefault(), cliNoticeUninstalledTemplate, result.backend.name),
+                )
+                is HyCliUninstallResult.Failed -> prev.copy(
+                    uninstalling = false,
+                    cancelling = false,
+                    missingRuntime = result.error.code == HyCliErrorCode.MISSING_RUNTIME,
+                    errorMessage = formatCliError(result.error, cliErrorFallbackTemplate, cliErrorWithExitTemplate),
+                    notice = null,
+                )
+                is HyCliUninstallResult.Cancelled -> prev.copy(
+                    uninstalling = false,
+                    cancelling = false,
+                    installState = HyCliInstallState.Cancelled(entry.id, stage = "Uninstall"),
+                    errorMessage = null,
+                    notice = cliNoticeCancelled,
+                )
+            }
+        }
+    }
+
+    fun cancelCliOperation(cliId: String) {
+        cliCancelFlags[cliId]?.set(true)
+        val prev = cliStates[cliId] ?: return
+        if (prev.isInstallingOrUpgrading || prev.uninstalling) {
+            cliStates[cliId] = prev.copy(cancelling = true)
+        }
     }
 
     selectedCliPlan?.let { cli ->
@@ -550,10 +799,22 @@ fun SettingsScreen(
                     )
                 }
 
-                OfficialCliInstallers.forEach { installer ->
+                HyCliCatalog.entries.forEach { entry ->
+                    val rowState = cliStates[entry.id] ?: CliRowUiState()
                     OfficialCliRow(
-                        installer = installer,
-                        onOpenPlan = { selectedCliPlan = installer },
+                        entry = entry,
+                        rowState = rowState,
+                        onInstall = { launchCliInstallOrUpgrade(entry, isUpgrade = false) },
+                        onUpgrade = { launchCliInstallOrUpgrade(entry, isUpgrade = true) },
+                        onCheckStatus = { launchCliCheckStatus(entry) },
+                        onUninstall = { launchCliUninstall(entry) },
+                        onCancel = { cancelCliOperation(entry.id) },
+                        onOpenHyRuntimeSheet = onOpenHyRuntimeSheet,
+                        onDismissError = {
+                            val prev = cliStates[entry.id] ?: CliRowUiState()
+                            cliStates[entry.id] = prev.copy(errorMessage = null)
+                        },
+                        onOpenPlan = { selectedCliPlan = entry },
                     )
                 }
             }
@@ -963,54 +1224,375 @@ private fun AccountProfileRow(profile: AccountProfileItem) {
 
 @Composable
 private fun OfficialCliRow(
-    installer: OfficialCliInstaller,
+    entry: HyCliCatalogEntry,
+    rowState: CliRowUiState,
+    onInstall: () -> Unit,
+    onUpgrade: () -> Unit,
+    onCheckStatus: () -> Unit,
+    onUninstall: () -> Unit,
+    onCancel: () -> Unit,
+    onOpenHyRuntimeSheet: () -> Unit,
+    onDismissError: () -> Unit,
     onOpenPlan: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(DawnCorners.control))
-            .background(DawnPalette.trackBg())
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val installedVersion = rowState.installedVersion
+    val (badgeText, badgeFg, badgeBg) = when {
+        rowState.missingRuntime -> Triple(
+            stringResource(R.string.app_cli_status_missing_runtime),
+            DawnPalette.warning(),
+            DawnPalette.warningSoft(),
+        )
+        rowState.installState is HyCliInstallState.ResolvingBackend -> Triple(
+            stringResource(R.string.app_cli_status_resolving),
+            DawnPalette.accent(),
+            DawnPalette.accentSoft(),
+        )
+        rowState.installState is HyCliInstallState.Downloading -> Triple(
+            stringResource(R.string.app_cli_status_downloading),
+            DawnPalette.accent(),
+            DawnPalette.accentSoft(),
+        )
+        rowState.installState is HyCliInstallState.Installing -> Triple(
+            stringResource(R.string.app_cli_status_installing),
+            DawnPalette.accent(),
+            DawnPalette.accentSoft(),
+        )
+        rowState.installState is HyCliInstallState.Verifying -> Triple(
+            stringResource(R.string.app_cli_status_verifying),
+            DawnPalette.accent(),
+            DawnPalette.accentSoft(),
+        )
+        rowState.installState is HyCliInstallState.Failed || rowState.status is HyCliStatus.Error -> Triple(
+            stringResource(R.string.app_cli_status_failed),
+            DawnPalette.errorFg(),
+            DawnPalette.errorBg(),
+        )
+        installedVersion != null -> Triple(
+            stringResource(R.string.app_cli_status_installed_version, formatCliVersion(installedVersion)),
+            DawnPalette.success(),
+            DawnPalette.successSoft(),
+        )
+        rowState.installState is HyCliInstallState.Cancelled -> Triple(
+            stringResource(R.string.app_cli_status_cancelled),
+            DawnPalette.warning(),
+            DawnPalette.warningSoft(),
+        )
+        else -> Triple(
+            stringResource(R.string.app_cli_status_not_installed),
+            MaterialTheme.colorScheme.onSurfaceVariant,
+            DawnPalette.cardBg(),
+        )
+    }
+
+    val animatedProgress by animateFloatAsState(
+        targetValue = rowState.progressFraction.coerceIn(0f, 1f),
+        animationSpec = tween(DawnMotion.STATE_MORPH_MS),
+        label = "cli_progress_${entry.id}",
+    )
+
+    val stageDetail = when {
+        rowState.cancelling -> stringResource(R.string.app_cli_stage_cancelling)
+        rowState.installState is HyCliInstallState.ResolvingBackend ->
+            stringResource(R.string.app_cli_status_resolving)
+        rowState.installState is HyCliInstallState.Downloading -> rowState.installState.detail
+        rowState.installState is HyCliInstallState.Installing -> rowState.installState.detail
+        rowState.installState is HyCliInstallState.Verifying ->
+            stringResource(R.string.app_cli_status_verifying)
+        else -> null
+    }
+
+    Surface(
+        color = DawnPalette.trackBg(),
+        shape = RoundedCornerShape(DawnCorners.control),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = entry.id,
+                        style = DawnTextStyles.mono,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = entry.displayName,
+                        style = DawnTextStyles.caption,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+                StatusPill(text = badgeText, fg = badgeFg, bg = badgeBg)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = installer.id,
-                    style = DawnTextStyles.mono,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    text = entry.officialUrl,
+                    style = DawnTextStyles.caption,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
                 )
-                StatusPill(
-                    text = stringResource(R.string.app_cli_status_external),
-                    fg = MaterialTheme.colorScheme.onSurfaceVariant,
-                    bg = DawnPalette.cardBg(),
+                rowState.activeBackend?.let { backend ->
+                    Text(
+                        text = stringResource(R.string.app_cli_meta_backend, backend.name),
+                        style = DawnTextStyles.mono,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (rowState.isInstallingOrUpgrading) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(DawnCorners.chip))
+                        .background(DawnPalette.cardBg()),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(animatedProgress)
+                            .clip(RoundedCornerShape(DawnCorners.chip))
+                            .background(DawnPalette.accent()),
+                    )
+                }
+                if (!stageDetail.isNullOrBlank()) {
+                    Text(
+                        text = stageDetail,
+                        style = DawnTextStyles.caption,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (rowState.missingRuntime) {
+                Surface(
+                    color = DawnPalette.warningSoft(),
+                    shape = RoundedCornerShape(DawnCorners.control),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = rowState.errorMessage ?: stringResource(R.string.app_cli_missing_runtime_hint),
+                            style = DawnTextStyles.caption,
+                            color = DawnPalette.warning(),
+                        )
+                        DawnActionButton(
+                            text = stringResource(R.string.app_cli_action_open_hyruntime),
+                            icon = Icons.Outlined.CloudDownload,
+                            onClick = onOpenHyRuntimeSheet,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            } else {
+                DawnInlineErrorBanner(
+                    message = rowState.errorMessage,
+                    onDismiss = onDismissError,
                 )
             }
-            Text(
-                text = installer.officialUrl,
-                style = DawnTextStyles.caption,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
+
+            if (!rowState.notice.isNullOrBlank() && !rowState.isInstallingOrUpgrading) {
+                Text(
+                    text = rowState.notice,
+                    style = DawnTextStyles.caption,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            if (rowState.isInstallingOrUpgrading) {
+                DawnDestructiveButton(
+                    text = stringResource(R.string.app_cli_action_cancel),
+                    loading = rowState.cancelling,
+                    loadingText = stringResource(R.string.app_cli_stage_cancelling),
+                    enabled = !rowState.cancelling,
+                    onClick = onCancel,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (installedVersion != null) {
+                        DawnActionButton(
+                            text = stringResource(R.string.app_cli_action_upgrade),
+                            enabled = !rowState.isBusy,
+                            onClick = onUpgrade,
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        DawnActionButton(
+                            text = stringResource(R.string.app_cli_action_install),
+                            enabled = !rowState.isBusy,
+                            onClick = onInstall,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    DawnGhostButton(
+                        text = stringResource(R.string.app_cli_action_check),
+                        loading = rowState.checking,
+                        enabled = !rowState.isBusy,
+                        onClick = onCheckStatus,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (installedVersion != null) {
+                        DawnDestructiveButton(
+                            text = stringResource(R.string.app_cli_action_uninstall),
+                            loading = rowState.uninstalling,
+                            enabled = !rowState.isBusy,
+                            onClick = onUninstall,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    DawnGhostButton(
+                        text = stringResource(R.string.app_cli_action_plan),
+                        onClick = onOpenPlan,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
         }
-        DawnGhostButton(
-            text = stringResource(R.string.app_cli_action_plan),
-            onClick = onOpenPlan,
+    }
+}
+
+private fun applyCliProgress(
+    previous: CliRowUiState,
+    progress: HyCliProgress,
+    noticeCancelled: String,
+    errorFallbackTemplate: String,
+    errorWithExitTemplate: String,
+): CliRowUiState {
+    val state = progress.state
+    return when (state) {
+        HyCliInstallState.Idle -> previous.copy(
+            installState = state,
+            progressFraction = progress.progressFraction,
+        )
+        is HyCliInstallState.ResolvingBackend,
+        is HyCliInstallState.Downloading,
+        is HyCliInstallState.Installing,
+        is HyCliInstallState.Verifying,
+        -> previous.copy(
+            installState = state,
+            progressFraction = progress.progressFraction,
+            missingRuntime = false,
+            errorMessage = null,
+            notice = null,
+        )
+        is HyCliInstallState.Installed -> previous.copy(
+            installState = state,
+            metadata = state.metadata,
+            status = HyCliStatus.Installed(
+                cliId = state.cliId,
+                version = state.metadata.version,
+                backend = state.metadata.backend,
+                metadata = state.metadata,
+            ),
+            progressFraction = 1f,
+            cancelling = false,
+            missingRuntime = false,
+            errorMessage = null,
+            notice = null,
+        )
+        is HyCliInstallState.Failed -> previous.copy(
+            installState = state,
+            progressFraction = 0f,
+            cancelling = false,
+            missingRuntime = state.error.code == HyCliErrorCode.MISSING_RUNTIME,
+            errorMessage = formatCliError(state.error, errorFallbackTemplate, errorWithExitTemplate),
+            notice = null,
+        )
+        is HyCliInstallState.Cancelled -> previous.copy(
+            installState = state,
+            progressFraction = 0f,
+            cancelling = false,
+            missingRuntime = false,
+            errorMessage = null,
+            notice = noticeCancelled,
         )
     }
 }
 
+private fun applyCliTerminalState(
+    previous: CliRowUiState,
+    finalState: HyCliInstallState,
+    noticeCancelled: String,
+    errorFallbackTemplate: String,
+    errorWithExitTemplate: String,
+): CliRowUiState = applyCliProgress(
+    previous = previous,
+    progress = HyCliProgress(
+        cliId = when (finalState) {
+            is HyCliInstallState.Installed -> finalState.cliId
+            is HyCliInstallState.Failed -> finalState.cliId
+            is HyCliInstallState.Cancelled -> finalState.cliId
+            is HyCliInstallState.ResolvingBackend -> finalState.cliId
+            is HyCliInstallState.Downloading -> finalState.cliId
+            is HyCliInstallState.Installing -> finalState.cliId
+            is HyCliInstallState.Verifying -> finalState.cliId
+            HyCliInstallState.Idle -> ""
+        },
+        state = finalState,
+        progressFraction = if (finalState is HyCliInstallState.Installed) 1f else 0f,
+    ),
+    noticeCancelled = noticeCancelled,
+    errorFallbackTemplate = errorFallbackTemplate,
+    errorWithExitTemplate = errorWithExitTemplate,
+)
+
+private fun formatCliError(
+    error: HyCliError,
+    fallbackTemplate: String,
+    withExitTemplate: String,
+): String {
+    val message = error.message.ifBlank {
+        String.format(Locale.getDefault(), fallbackTemplate, error.code.name)
+    }
+    return if (error.exitCode != null) {
+        String.format(Locale.getDefault(), withExitTemplate, message, error.exitCode)
+    } else {
+        message
+    }
+}
+
+private fun formatCliVersion(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return "unknown"
+    return if (trimmed.first().isDigit()) "v$trimmed" else trimmed
+}
+
 @Composable
 private fun CliInstallPlanDialog(
-    installer: OfficialCliInstaller,
+    installer: HyCliCatalogEntry,
     onOpenOfficialPage: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1030,9 +1612,10 @@ private fun CliInstallPlanDialog(
             style = DawnTextStyles.mono,
             color = MaterialTheme.colorScheme.onSurface,
         )
+        val npmPackage = installer.npmPackage
         Text(
-            text = if (installer.npmPackage != null) {
-                stringResource(R.string.app_cli_dialog_package, installer.npmPackage)
+            text = if (npmPackage != null) {
+                stringResource(R.string.app_cli_dialog_package, npmPackage)
             } else {
                 stringResource(R.string.app_cli_dialog_package_none)
             },
