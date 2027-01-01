@@ -11,6 +11,12 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.security.MessageDigest
+import java.util.Base64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import java.util.concurrent.atomic.AtomicBoolean
 
 class HyCliInstallerTest {
@@ -75,6 +81,9 @@ class HyCliInstallerTest {
 
         assertEquals("@openai/codex", HyCliCatalog.findById("codex")?.npmPackage)
         assertEquals("@google/gemini-cli", HyCliCatalog.findById("gemini")?.npmPackage)
+        assertEquals("@anthropic-ai/claude-code", HyCliCatalog.findById("claude")?.npmPackage)
+        assertEquals("opencode-ai", HyCliCatalog.findById("opencode")?.npmPackage)
+        assertNull(HyCliCatalog.findById("agy")?.npmPackage)
         assertNull(HyCliCatalog.findById("unknown-cli"))
     }
 
@@ -236,6 +245,68 @@ class HyCliInstallerTest {
 
         val postStatus = installer.checkStatus("claude")
         assertTrue(postStatus is HyCliStatus.NotInstalled)
+    }
+
+    @Test
+    fun embeddedNpmLifecycleVerifiesNodeWithoutLinuxBackend() = runTest {
+        // Tiny ustar fixture with package/package.json (bin: cli.js) and package/cli.js.
+        val archive = Base64.getDecoder().decode(
+            "H4sIALAVOGsC/+3TsQrCMBDG8TyKZFKQNmmDgi6+SqxBqjUpVkUQ393YCoKLiwrq/7dcchluuHy1LdZ26dK6q8mqCV68mIpGxrQ1eqxKjfX9fO1rPcqM6CnxAftmZ7dxvPhPJ+ntxsmJnIXaeVumRVi4oxzKg9s2ZfDxRSdZksfOvLzeiqqMn0SeBX7BLfdpt9b3zHia/zx/yL8yRpP/TyiCb0Llkios+7LNfq/L+2BKOAAAAAAAAAAAAAAAAL7ABWLuH8MAKAAA",
+        )
+        val sri = Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-512").digest(archive))
+        ServerSocket(0, 4, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 10_000
+            val base = "http://127.0.0.1:${server.localPort}"
+            val manifest = """{"name":"@openai/codex","version":"1.2.3","dist":{"tarball":"$base/pkg.tgz","integrity":"sha512-$sri"}}"""
+            val requests = async(Dispatchers.IO) {
+                repeat(2) {
+                    for ((path, bytes) in listOf("/@openai%2Fcodex/latest" to manifest.toByteArray(), "/pkg.tgz" to archive)) {
+                        server.accept().use { client ->
+                            client.soTimeout = 5_000
+                            val input = client.getInputStream().bufferedReader()
+                            assertEquals(path, input.readLine().split(' ')[1])
+                            while (input.readLine().isNotEmpty()) continue
+                            val headers = "HTTP/1.1 200 OK\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
+                            client.getOutputStream().write(headers.toByteArray() + bytes)
+                        }
+                    }
+                }
+            }
+            val registry = HyNpmRegistryInstaller(tempDir.newFolder("registry"), listOf(base), allowLoopbackHttp = true)
+            val metaDir = tempDir.newFolder("meta")
+            val router = HyExecRouter(listOf(FakeBackend(HyExecBackendKind.HyVm) { error("Unexpected router call") }))
+            val dir = registry.resolveInstallDir("@openai/codex")
+            val js = File(dir, "cli.js")
+            var response = HyNodeResult(0, "  codex 1.2.3 token=hidden  \n", "", false)
+            val runner = HyNodeRunner { request ->
+                assertEquals(listOf("node", js.absolutePath, "--version"), request.argv.toList())
+                assertEquals(dir.absolutePath, request.cwd)
+                val home = File(metaDir, "probe-homes/codex").canonicalFile
+                assertTrue(home.isDirectory)
+                assertEquals(listOf("HOME=$home"), request.env.toList())
+                response
+            }
+            val installer = HyCliInstaller(router, metaDir, npmInstaller = registry, nodeRunner = runner)
+            assertTrue(installer.checkStatus("codex") is HyCliStatus.NotInstalled)
+            val result = installer.install("codex")
+            assertTrue(result.toString(), result is HyCliInstallState.Installed)
+            assertEquals("codex 1.2.3 [REDACTED]", installer.loadMetadata("codex")!!.version)
+            response = HyNodeResult(0, "codex live\n", "", false)
+            assertEquals("codex live", (installer.checkStatus("codex") as HyCliStatus.Installed).version)
+            val offline = HyCliInstaller(router, metaDir, npmInstaller = registry)
+            assertEquals("1.2.3", (offline.checkStatus("codex") as HyCliStatus.Installed).version)
+            response = HyNodeResult(1, "", "  failure token=hidden\n", false)
+            val failed = installer.upgrade("codex") as HyCliInstallState.Failed
+            assertEquals(HyCliErrorCode.VERIFICATION_FAILED, failed.error.code)
+            assertEquals("failure [REDACTED]", failed.error.message)
+            requests.await()
+            assertTrue(js.delete())
+            assertTrue(installer.checkStatus("codex") is HyCliStatus.NotInstalled)
+            assertTrue(installer.uninstall("codex") is HyCliUninstallResult.Success)
+            assertFalse(dir.exists())
+            assertNull(registry.loadInstalledMetadata("@openai/codex"))
+            assertNull(installer.loadMetadata("codex"))
+        }
     }
 
     @Test

@@ -13,6 +13,8 @@ import com.huayu.agent.debugapi.DebugApiHost
 import com.huayu.agent.platform.browser.HyBrowserSessionController
 import com.huayu.agent.platform.browser.HyWebViewEngine
 import com.huayu.agent.platform.exec.HyCliInstaller
+import com.huayu.agent.platform.exec.HyNodeRunner
+import com.huayu.agent.platform.exec.HyNpmRegistryInstaller
 import com.huayu.agent.platform.exec.AndroidAvfVmSessionBridge
 import com.huayu.agent.platform.exec.AvfHyVmRunner
 import com.huayu.agent.platform.exec.HyBackendStatus
@@ -135,6 +137,8 @@ class HuayuAgentApplication : Application(), DebugApiHost {
         cliInstaller = HyCliInstaller(
             router = execRouter,
             metadataDir = File(filesDir, HY_CLI_METADATA_DIR),
+            npmInstaller = HyNpmRegistryInstaller(installRootDir = File(filesDir, "hyruntime/cli")),
+            nodeRunner = HyNodeRunner(this),
         )
         seedBundledHyRuntimeIfNeeded(extractor)
         browserEngine = HyWebViewEngine(this)
