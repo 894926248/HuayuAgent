@@ -39,6 +39,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,6 +70,8 @@ import com.huayu.agent.feature.items.ItemsWorkspaceScreen
 import com.huayu.agent.feature.workers.WorkersScreen
 import com.huayu.agent.platform.browser.HyBrowserPanel
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private enum class AppDestination(
     val labelResId: Int,
@@ -140,12 +143,21 @@ private fun HuayuAgentShell(
     }
     var showHyRuntimeSheet by remember { mutableStateOf(false) }
 
+    LaunchedEffect(app.hyRuntimeInstaller) {
+        val persistedInstalled = withContext(Dispatchers.IO) {
+            readPersistedHyRuntimeMetadata(app.hyRuntimeInstaller) != null
+        }
+        hyRuntimeInstalled = persistedInstalled
+        HyRuntimePreferences.setHyRuntimeInstalled(context, persistedInstalled)
+    }
+
     var destination by remember { mutableStateOf(AppDestination.Chat) }
     var activeProjectId by remember { mutableStateOf<String?>("proj_huayu") }
     var showingBrowser by remember { mutableStateOf(false) }
 
     if (!onboardingDismissed) {
         OnboardingScreen(
+            hyRuntimeInstaller = app.hyRuntimeInstaller,
             mirrorSource = mirrorSource,
             onMirrorSourceChange = { mirrorSource = it },
             customMirrorUrl = customMirrorUrl,
@@ -160,6 +172,7 @@ private fun HuayuAgentShell(
 
     if (showHyRuntimeSheet) {
         HyRuntimeInstallSheet(
+            installer = app.hyRuntimeInstaller,
             mirrorSource = mirrorSource,
             onMirrorSourceChange = { mirrorSource = it },
             customMirrorUrl = customMirrorUrl,
