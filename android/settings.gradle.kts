@@ -24,6 +24,7 @@ include(
     ":platform-keepalive",
     ":platform-shizuku",
     ":platform-termux",
+    ":debug-api",
     ":platform-browser",
     ":app",
     ":feature-chat",
