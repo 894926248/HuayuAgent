@@ -16,13 +16,14 @@ pub use catalog::{CatalogSource, ModelsDev, SOURCE, Snapshot};
 pub use config::ConfigStore;
 use huayu_agent_artifacts::{Sha256Digest, sha256_bytes};
 use huayu_agent_events::BatchCursor;
-use huayu_agent_storage::Permissions;
+pub use huayu_agent_ports::{ClockPort, EventStorePort, ProjectionStorePort};
+pub use huayu_agent_storage::{Permissions, Storage};
 use huayu_agent_types::{
     ArtifactId, BotId, ChatId, CredentialRef, IdempotencyKey, NormalizedRelPath, PROTOCOL_ID,
     ProblemDetails, ScopeId,
 };
 pub use huayu_agent_types::{AuthzPlane, ErrorCode};
-use huayu_agent_workers::Card;
+pub use huayu_agent_workers::Card;
 use methods::{Call, HOST_METHODS, METHODS};
 pub use methods::{HostCall, Method};
 pub use routes::{Attempt, AttemptError, Protocol};
