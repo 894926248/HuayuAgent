@@ -7,7 +7,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
+import java.io.IOException
+import java.nio.file.Files
 
 class HyzukuEngineTest {
     private val keyRef = CredentialRef("vault/hyzuku/wireless")
@@ -160,6 +163,129 @@ class HyzukuEngineTest {
         assertEquals(PrivilegeAuditDecision.DENIED_PROTECTED_PATH, lastAudit.decision)
         assertEquals("project:proj-full", lastAudit.scope)
         assertFalse(lastAudit.toString().contains("huayu_main.redb"))
+    }
+
+    @Test
+    fun execute_blocksCompoundProtectedCommandEvenWithFullAccess() = runTest {
+        val tempRoot = Files.createTempDirectory("hyzuku-engine-compound-")
+        try {
+            val appDir = Files.createDirectories(tempRoot.resolve("app"))
+            val appDatabases = Files.createDirectories(appDir.resolve("databases"))
+            val dbFile = Files.write(appDatabases.resolve("store"), "db".toByteArray(Charsets.UTF_8))
+
+            val grantStore = InMemoryHyzukuGrantStore()
+            grantStore.save(
+                HyzukuGrantRecord(
+                    projectId = "proj-full",
+                    granted = true,
+                    fullAccessGranted = true,
+                    updatedAtMs = 1L,
+                ),
+            )
+            val audit = InMemoryPrivilegeAuditLog()
+            val engine = HyzukuEngine(
+                deviceOwnerController = HyDeviceOwnerController(FakeDevicePolicyGateway(isOwner = false)),
+                pairingClient = FakePairedWirelessClient(keyRef),
+                grantStore = grantStore,
+                clockMs = { 21_000L },
+                auditSink = audit,
+                appDataDir = appDir.toString(),
+            )
+
+            val res = engine.execute(
+                PrivilegeExecRequest(
+                    command = "cat '$dbFile'",
+                    projectId = "proj-full",
+                ),
+            )
+            assertEquals(126, res.exitCode)
+            assertEquals(
+                "${HyzukuEngine.ERR_PROTECTED_PATH_DENIED}:${HyzukuProtectedPaths.REASON_APP_SECRET_PROTECTED}",
+                res.stderr,
+            )
+            assertEquals(PrivilegeAuditDecision.DENIED_PROTECTED_PATH, audit.snapshot().last().decision)
+        } finally {
+            tempRoot.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun execute_blocksSymlinkToProtectedPathAndDanglingSymlinkFailClosed() = runTest {
+        val tempRoot = Files.createTempDirectory("hyzuku-engine-symlink-")
+        try {
+            val probeTarget = Files.write(tempRoot.resolve("probe.txt"), "ok".toByteArray(Charsets.UTF_8))
+            val probeLink = tempRoot.resolve("probe_link.txt")
+            val canSymlink = try {
+                Files.createSymbolicLink(probeLink, probeTarget)
+                true
+            } catch (_: UnsupportedOperationException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            } catch (_: IOException) {
+                false
+            }
+            assumeTrue("OS/user lacks symlink creation privilege; skipping symlink engine test", canSymlink)
+
+            val appDir = Files.createDirectories(tempRoot.resolve("app"))
+            val appRedb = Files.createDirectories(appDir.resolve("files/redb"))
+            val redbFile = Files.write(appRedb.resolve("huayu_main.redb"), "redb".toByteArray(Charsets.UTF_8))
+            val ws = Files.createDirectories(tempRoot.resolve("ws"))
+
+            val benignLink = ws.resolve("export.txt")
+            Files.createSymbolicLink(benignLink, redbFile)
+
+            val danglingLink = ws.resolve("broken.txt")
+            Files.createSymbolicLink(danglingLink, ws.resolve("nonexistent.txt"))
+
+            val grantStore = InMemoryHyzukuGrantStore()
+            grantStore.save(
+                HyzukuGrantRecord(
+                    projectId = "proj-full",
+                    granted = true,
+                    fullAccessGranted = true,
+                    updatedAtMs = 1L,
+                ),
+            )
+            val audit = InMemoryPrivilegeAuditLog()
+            val engine = HyzukuEngine(
+                deviceOwnerController = HyDeviceOwnerController(FakeDevicePolicyGateway(isOwner = false)),
+                pairingClient = FakePairedWirelessClient(keyRef),
+                grantStore = grantStore,
+                clockMs = { 22_000L },
+                auditSink = audit,
+                appDataDir = appDir.toString(),
+            )
+
+            val symlinkHit = engine.execute(
+                PrivilegeExecRequest(
+                    command = "cat",
+                    args = listOf(benignLink.toString()),
+                    projectId = "proj-full",
+                ),
+            )
+            assertEquals(126, symlinkHit.exitCode)
+            assertEquals(
+                "${HyzukuEngine.ERR_PROTECTED_PATH_DENIED}:${HyzukuProtectedPaths.REASON_REDB_PROTECTED}",
+                symlinkHit.stderr,
+            )
+            assertFalse(audit.snapshot().last().toString().contains("huayu_main.redb"))
+
+            val danglingHit = engine.execute(
+                PrivilegeExecRequest(
+                    command = "cat",
+                    args = listOf(danglingLink.toString()),
+                    projectId = "proj-full",
+                ),
+            )
+            assertEquals(126, danglingHit.exitCode)
+            assertEquals(
+                "${HyzukuEngine.ERR_PROTECTED_PATH_DENIED}:${HyzukuProtectedPaths.REASON_SYMLINK_UNRESOLVED}",
+                danglingHit.stderr,
+            )
+        } finally {
+            tempRoot.toFile().deleteRecursively()
+        }
     }
 
     @Test
