@@ -164,6 +164,7 @@
     <string name="app_cli_missing_runtime_hyvm_sdk_too_old">HyVm requires Android 14 (API 34) or later. Use HyExtBridge on older Android versions.</string>
     <string name="app_cli_missing_runtime_hyvm_insufficient_storage">Not enough free internal storage to initialize HyVm. Free up space and try again.</string>
     <string name="app_cli_missing_runtime_hyvm_probe_error">Failed to probe device virtualization capability. Re-run the setup wizard to retry.</string>
+    <string name="app_cli_missing_runtime_hyvm_vm_start_failed">The AVF virtual machine failed to start or connect over vsock. Please verify system virtualization and retry.</string>
     <string name="app_cli_error_fallback">Operation failed (%1$s).</string>
     <string name="app_cli_error_with_exit">%1$s (exit %2$d)</string>
     <string name="app_cli_dialog_title">%1$s official install plan</string>
