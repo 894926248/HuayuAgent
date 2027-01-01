@@ -117,6 +117,7 @@ ANDROID_ALLOWED_DEPS: dict[str, frozenset[str]] = {
     'platform-keepalive': frozenset({'core-bridge'}),
     'platform-shizuku': frozenset({'core-bridge'}),
     'platform-termux': frozenset({'core-bridge'}),
+    'platform-browser': frozenset({'design-dawn', 'core-bridge'}),
     'debug-api': frozenset({'core-bridge'}),
     'app': frozenset({
         'design-dawn',
@@ -129,6 +130,7 @@ ANDROID_ALLOWED_DEPS: dict[str, frozenset[str]] = {
         'platform-keepalive',
         'platform-shizuku',
         'platform-termux',
+        'platform-browser',
         'debug-api',
     }),
 }
