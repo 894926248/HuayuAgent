@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="auto_title">Automations</string>
+    <string name="auto_subtitle">AlarmManager-backed rules (zero WorkManager)</string>
+    <string name="auto_trigger_label">Trigger type</string>
+    <string name="auto_trigger_cron">Cron</string>
+    <string name="auto_trigger_once">--once</string>
+    <string name="auto_trigger_event">Event</string>
+    <string name="auto_action_label">Action mode</string>
+    <string name="auto_action_notify">NotifyModel</string>
+    <string name="auto_action_script">RunScript</string>
+    <string name="auto_action_script_notify">ScriptThenNotify</string>
+    <string name="auto_name_label">Rule name</string>
+    <string name="auto_name_placeholder">e.g. Morning repo digest</string>
+    <string name="auto_expr_cron_label">Cron expression</string>
+    <string name="auto_expr_once_label">Delay (minutes)</string>
+    <string name="auto_expr_event_label">Event topic</string>
+    <string name="auto_payload_label">Script / Prompt payload</string>
+    <string name="auto_payload_placeholder">e.g. git status --short</string>
+    <string name="auto_preview_label">Next wakeup preview: %1$s</string>
+    <string name="auto_save_action">Save rule</string>
+    <string name="auto_saved_done">Saved</string>
+    <string name="auto_run_once_action">Run once</string>
+    <string name="auto_run_once_done">Queued</string>
+    <string name="auto_validation_error">Rule name and trigger expression are required.</string>
+    <string name="auto_sample_name">Daily CI health check</string>
+    <string name="auto_sample_preview">Tomorrow 09:00 (+08:00)</string>
+    <string name="auto_preview_once">In %1$s min (once)</string>
+    <string name="auto_preview_event">On event: %1$s</string>
+    <string name="auto_preview_cron">Cron: %1$s</string>
+    <string name="auto_history_label">Recent: %1$s</string>
+    <string name="auto_history_idle">No runs yet</string>
+    <string name="auto_history_completed">CompletedOnce</string>
+</resources>

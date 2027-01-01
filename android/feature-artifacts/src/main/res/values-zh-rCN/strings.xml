@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="artifacts_title">产物</string>
+    <string name="artifacts_subtitle">本地 Markdown / 代码 / Diff / 图片预览与导出</string>
+    <string name="artifacts_filter_all">全部</string>
+    <string name="artifacts_filter_markdown">Markdown</string>
+    <string name="artifacts_filter_code">代码</string>
+    <string name="artifacts_filter_diff">Diff</string>
+    <string name="artifacts_filter_image">图片</string>
+    <string name="artifacts_action_preview">预览</string>
+    <string name="artifacts_action_export">导出</string>
+    <string name="artifacts_action_delete">删除</string>
+    <string name="artifacts_exported_notice">已通过 SAF 发起导出：%1$s</string>
+    <string name="artifacts_unsafe_path">已拦截不安全路径。</string>
+    <string name="artifacts_delete_title">确认删除产物？</string>
+    <string name="artifacts_delete_body">将从本地产物索引中移除 %1$s。</string>
+    <string name="artifacts_delete_confirm">删除</string>
+    <string name="artifacts_image_meta">本地图片预览（%1$s）</string>
+    <string name="artifacts_size_sha">%1$s · sha256:%2$s</string>
+    <string name="artifacts_empty">当前筛选条件下暂无产物。</string>
+</resources>

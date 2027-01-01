@@ -25,4 +25,10 @@ include(
     ":platform-shizuku",
     ":platform-termux",
     ":platform-browser",
+    ":app",
+    ":feature-chat",
+    ":feature-items",
+    ":feature-workers",
+    ":feature-automations",
+    ":feature-artifacts",
 )

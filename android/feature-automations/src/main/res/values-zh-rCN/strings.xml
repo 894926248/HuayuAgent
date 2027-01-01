@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="auto_title">自动化</string>
+    <string name="auto_subtitle">基于 AlarmManager 唤醒（零 WorkManager）</string>
+    <string name="auto_trigger_label">触发方式</string>
+    <string name="auto_trigger_cron">Cron</string>
+    <string name="auto_trigger_once">--once</string>
+    <string name="auto_trigger_event">事件</string>
+    <string name="auto_action_label">执行动作</string>
+    <string name="auto_action_notify">通知模型</string>
+    <string name="auto_action_script">运行脚本</string>
+    <string name="auto_action_script_notify">脚本后唤醒</string>
+    <string name="auto_name_label">规则名称</string>
+    <string name="auto_name_placeholder">例如 每日仓库健康巡检</string>
+    <string name="auto_expr_cron_label">Cron 表达式</string>
+    <string name="auto_expr_once_label">延迟分钟数</string>
+    <string name="auto_expr_event_label">事件主题</string>
+    <string name="auto_payload_label">脚本 / 提示词内容</string>
+    <string name="auto_payload_placeholder">例如 git status --short</string>
+    <string name="auto_preview_label">下次唤醒预览：%1$s</string>
+    <string name="auto_save_action">保存规则</string>
+    <string name="auto_saved_done">已保存</string>
+    <string name="auto_run_once_action">立即执行</string>
+    <string name="auto_run_once_done">已触发</string>
+    <string name="auto_validation_error">请填写规则名称和触发表达式。</string>
+    <string name="auto_sample_name">每日 CI 健康巡检</string>
+    <string name="auto_sample_preview">明日 09:00（+08:00）</string>
+    <string name="auto_preview_once">%1$s 分钟后执行（一次性）</string>
+    <string name="auto_preview_event">监听事件：%1$s</string>
+    <string name="auto_preview_cron">Cron 周期：%1$s</string>
+    <string name="auto_history_label">最近记录：%1$s</string>
+    <string name="auto_history_idle">暂无执行</string>
+    <string name="auto_history_completed">一次性已完成</string>
+</resources>
