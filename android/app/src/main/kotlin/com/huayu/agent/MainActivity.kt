@@ -293,6 +293,7 @@ private fun HuayuAgentShell(
                         onCustomMirrorUrlChange = { customMirrorUrl = it },
                         hyRuntimeInstalled = hyRuntimeInstalled,
                         onOpenHyRuntimeSheet = { showHyRuntimeSheet = true },
+                        onReopenOnboarding = { onboardingDismissed = false },
                         hostActivity = hostActivity,
                         modifier = Modifier.fillMaxSize(),
                     )

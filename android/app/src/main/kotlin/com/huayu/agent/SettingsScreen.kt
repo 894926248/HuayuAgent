@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.CloudDownload
@@ -147,6 +148,8 @@ private data class CliRowUiState(
     val uninstalling: Boolean = false,
     val cancelling: Boolean = false,
     val missingRuntime: Boolean = false,
+    val missingRuntimeReason: String? = null,
+    val rawError: HyCliError? = null,
     val errorMessage: String? = null,
     val notice: String? = null,
 ) {
@@ -199,6 +202,7 @@ fun SettingsScreen(
     onCustomMirrorUrlChange: (String) -> Unit = {},
     hyRuntimeInstalled: Boolean = false,
     onOpenHyRuntimeSheet: () -> Unit = {},
+    onReopenOnboarding: () -> Unit = {},
     hostActivity: Activity? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -333,6 +337,8 @@ fun SettingsScreen(
             progressFraction = 0.05f,
             cancelling = false,
             missingRuntime = false,
+            missingRuntimeReason = null,
+            rawError = null,
             errorMessage = null,
             notice = null,
         )
@@ -390,6 +396,8 @@ fun SettingsScreen(
         cliStates[entry.id] = current.copy(
             checking = true,
             missingRuntime = false,
+            missingRuntimeReason = null,
+            rawError = null,
             errorMessage = null,
             notice = null,
         )
@@ -404,6 +412,8 @@ fun SettingsScreen(
                     status = result,
                     metadata = result.metadata ?: prev.metadata,
                     missingRuntime = false,
+                    missingRuntimeReason = null,
+                    rawError = null,
                     errorMessage = null,
                     notice = null,
                 )
@@ -414,6 +424,8 @@ fun SettingsScreen(
                     installState = HyCliInstallState.Idle,
                     progressFraction = 0f,
                     missingRuntime = false,
+                    missingRuntimeReason = null,
+                    rawError = null,
                     errorMessage = null,
                     notice = cliNoticeNotInstalled,
                 )
@@ -421,23 +433,36 @@ fun SettingsScreen(
                     checking = false,
                     status = result,
                     missingRuntime = true,
-                    errorMessage = result.message,
+                    missingRuntimeReason = result.message,
+                    rawError = null,
+                    errorMessage = null,
                     notice = null,
                 )
                 is HyCliStatus.UnknownCli -> prev.copy(
                     checking = false,
                     status = result,
                     missingRuntime = false,
+                    missingRuntimeReason = null,
+                    rawError = null,
                     errorMessage = String.format(Locale.getDefault(), cliErrorFallbackTemplate, HyCliErrorCode.UNKNOWN_CLI.name),
                     notice = null,
                 )
-                is HyCliStatus.Error -> prev.copy(
-                    checking = false,
-                    status = result,
-                    missingRuntime = result.error.code == HyCliErrorCode.MISSING_RUNTIME,
-                    errorMessage = formatCliError(result.error, cliErrorFallbackTemplate, cliErrorWithExitTemplate),
-                    notice = null,
-                )
+                is HyCliStatus.Error -> {
+                    val isMissing = result.error.code == HyCliErrorCode.MISSING_RUNTIME
+                    prev.copy(
+                        checking = false,
+                        status = result,
+                        missingRuntime = isMissing,
+                        missingRuntimeReason = if (isMissing) result.error.message else null,
+                        rawError = if (isMissing) null else result.error,
+                        errorMessage = if (isMissing) {
+                            null
+                        } else {
+                            formatCliError(result.error, cliErrorFallbackTemplate, cliErrorWithExitTemplate)
+                        },
+                        notice = null,
+                    )
+                }
             }
         }
     }
@@ -451,6 +476,8 @@ fun SettingsScreen(
             uninstalling = true,
             cancelling = false,
             missingRuntime = false,
+            missingRuntimeReason = null,
+            rawError = null,
             errorMessage = null,
             notice = null,
         )
@@ -475,20 +502,33 @@ fun SettingsScreen(
                     metadata = null,
                     progressFraction = 0f,
                     missingRuntime = false,
+                    missingRuntimeReason = null,
+                    rawError = null,
                     errorMessage = null,
                     notice = String.format(Locale.getDefault(), cliNoticeUninstalledTemplate, result.backend.name),
                 )
-                is HyCliUninstallResult.Failed -> prev.copy(
-                    uninstalling = false,
-                    cancelling = false,
-                    missingRuntime = result.error.code == HyCliErrorCode.MISSING_RUNTIME,
-                    errorMessage = formatCliError(result.error, cliErrorFallbackTemplate, cliErrorWithExitTemplate),
-                    notice = null,
-                )
+                is HyCliUninstallResult.Failed -> {
+                    val isMissing = result.error.code == HyCliErrorCode.MISSING_RUNTIME
+                    prev.copy(
+                        uninstalling = false,
+                        cancelling = false,
+                        missingRuntime = isMissing,
+                        missingRuntimeReason = if (isMissing) result.error.message else null,
+                        rawError = if (isMissing) null else result.error,
+                        errorMessage = if (isMissing) {
+                            null
+                        } else {
+                            formatCliError(result.error, cliErrorFallbackTemplate, cliErrorWithExitTemplate)
+                        },
+                        notice = null,
+                    )
+                }
                 is HyCliUninstallResult.Cancelled -> prev.copy(
                     uninstalling = false,
                     cancelling = false,
                     installState = HyCliInstallState.Cancelled(entry.id, stage = "Uninstall"),
+                    missingRuntimeReason = null,
+                    rawError = null,
                     errorMessage = null,
                     notice = cliNoticeCancelled,
                 )
@@ -536,6 +576,38 @@ fun SettingsScreen(
                     style = DawnTextStyles.caption,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+
+        // Prominent top-of-Settings re-run onboarding wizard entry
+        item {
+            SettingsSectionCard(
+                icon = Icons.Outlined.AutoAwesome,
+                title = stringResource(R.string.app_settings_onboarding_title),
+                subtitle = stringResource(R.string.app_settings_onboarding_subtitle),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StatusPill(
+                        text = stringResource(
+                            if (hyRuntimeInstalled) {
+                                R.string.app_hyruntime_entry_ready
+                            } else {
+                                R.string.app_hyruntime_entry_pending
+                            },
+                        ),
+                        fg = if (hyRuntimeInstalled) DawnPalette.success() else DawnPalette.warning(),
+                        bg = if (hyRuntimeInstalled) DawnPalette.successSoft() else DawnPalette.warningSoft(),
+                    )
+                    DawnActionButton(
+                        text = stringResource(R.string.app_settings_onboarding_action),
+                        icon = Icons.Outlined.AutoAwesome,
+                        onClick = onReopenOnboarding,
+                    )
+                }
             }
         }
 
@@ -812,7 +884,11 @@ fun SettingsScreen(
                         onOpenHyRuntimeSheet = onOpenHyRuntimeSheet,
                         onDismissError = {
                             val prev = cliStates[entry.id] ?: CliRowUiState()
-                            cliStates[entry.id] = prev.copy(errorMessage = null)
+                            cliStates[entry.id] = prev.copy(
+                                missingRuntimeReason = null,
+                                rawError = null,
+                                errorMessage = null,
+                            )
                         },
                         onOpenPlan = { selectedCliPlan = entry },
                     )
@@ -1396,7 +1472,11 @@ private fun OfficialCliRow(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            text = rowState.errorMessage ?: stringResource(R.string.app_cli_missing_runtime_hint),
+                            text = stringResource(
+                                mapHyVmMissingRuntimeStringRes(
+                                    rowState.missingRuntimeReason ?: rowState.errorMessage,
+                                ),
+                            ),
                             style = DawnTextStyles.caption,
                             color = DawnPalette.warning(),
                         )
@@ -1409,8 +1489,13 @@ private fun OfficialCliRow(
                     }
                 }
             } else {
+                val localizedError = resolveCliErrorBannerMessage(
+                    rowState = rowState,
+                    fallbackTemplate = stringResource(R.string.app_cli_error_fallback),
+                    withExitTemplate = stringResource(R.string.app_cli_error_with_exit),
+                )
                 DawnInlineErrorBanner(
-                    message = rowState.errorMessage,
+                    message = localizedError,
                     onDismiss = onDismissError,
                 )
             }
@@ -1505,6 +1590,8 @@ private fun applyCliProgress(
             installState = state,
             progressFraction = progress.progressFraction,
             missingRuntime = false,
+            missingRuntimeReason = null,
+            rawError = null,
             errorMessage = null,
             notice = null,
         )
@@ -1520,22 +1607,35 @@ private fun applyCliProgress(
             progressFraction = 1f,
             cancelling = false,
             missingRuntime = false,
+            missingRuntimeReason = null,
+            rawError = null,
             errorMessage = null,
             notice = null,
         )
-        is HyCliInstallState.Failed -> previous.copy(
-            installState = state,
-            progressFraction = 0f,
-            cancelling = false,
-            missingRuntime = state.error.code == HyCliErrorCode.MISSING_RUNTIME,
-            errorMessage = formatCliError(state.error, errorFallbackTemplate, errorWithExitTemplate),
-            notice = null,
-        )
+        is HyCliInstallState.Failed -> {
+            val isMissing = state.error.code == HyCliErrorCode.MISSING_RUNTIME
+            previous.copy(
+                installState = state,
+                progressFraction = 0f,
+                cancelling = false,
+                missingRuntime = isMissing,
+                missingRuntimeReason = if (isMissing) state.error.message else null,
+                rawError = if (isMissing) null else state.error,
+                errorMessage = if (isMissing) {
+                    null
+                } else {
+                    formatCliError(state.error, errorFallbackTemplate, errorWithExitTemplate)
+                },
+                notice = null,
+            )
+        }
         is HyCliInstallState.Cancelled -> previous.copy(
             installState = state,
             progressFraction = 0f,
             cancelling = false,
             missingRuntime = false,
+            missingRuntimeReason = null,
+            rawError = null,
             errorMessage = null,
             notice = noticeCancelled,
         )
@@ -1568,6 +1668,48 @@ private fun applyCliTerminalState(
     errorFallbackTemplate = errorFallbackTemplate,
     errorWithExitTemplate = errorWithExitTemplate,
 )
+
+private fun findHyVmMissingRuntimeStringResOrNull(rawMessage: String?): Int? {
+    val upper = rawMessage?.trim()?.uppercase(Locale.ROOT).orEmpty()
+    if (upper.isEmpty()) return null
+    return when {
+        upper.contains("HYVM_IMAGE_NOT_INSTALLED") -> R.string.app_cli_missing_runtime_hyvm_image_not_installed
+        upper.contains("HYVM_IMAGE_NOT_EXTRACTED") -> R.string.app_cli_missing_runtime_hyvm_image_not_extracted
+        upper.contains("HYVM_PERMISSION_REQUIRED") -> R.string.app_cli_missing_runtime_hyvm_permission_required
+        upper.contains("HYVM_AVF_UNAVAILABLE") ||
+            upper.contains("HYVM_AVF_NOT_SUPPORTED") -> R.string.app_cli_missing_runtime_hyvm_avf_unavailable
+        upper.contains("HYVM_RUNTIME_NOT_ATTACHED") -> R.string.app_cli_missing_runtime_hyvm_runtime_not_attached
+        upper.contains("HYVM_SDK_TOO_OLD") -> R.string.app_cli_missing_runtime_hyvm_sdk_too_old
+        upper.contains("HYVM_INSUFFICIENT_STORAGE") -> R.string.app_cli_missing_runtime_hyvm_insufficient_storage
+        upper.contains("HYVM_PROBE_ERROR") -> R.string.app_cli_missing_runtime_hyvm_probe_error
+        else -> null
+    }
+}
+
+private fun mapHyVmMissingRuntimeStringRes(rawMessage: String?): Int =
+    findHyVmMissingRuntimeStringResOrNull(rawMessage) ?: R.string.app_cli_missing_runtime_hint
+
+@Composable
+private fun resolveCliErrorBannerMessage(
+    rowState: CliRowUiState,
+    fallbackTemplate: String,
+    withExitTemplate: String,
+): String? {
+    val error = rowState.rawError
+    if (error != null) {
+        val hyVmRes = findHyVmMissingRuntimeStringResOrNull(error.message)
+        if (hyVmRes != null) {
+            val localized = stringResource(hyVmRes)
+            return if (error.exitCode != null) {
+                String.format(Locale.getDefault(), withExitTemplate, localized, error.exitCode)
+            } else {
+                localized
+            }
+        }
+        return formatCliError(error, fallbackTemplate, withExitTemplate)
+    }
+    return rowState.errorMessage
+}
 
 private fun formatCliError(
     error: HyCliError,
