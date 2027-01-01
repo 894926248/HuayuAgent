@@ -1,32 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="workers_title">Subagents</string>
-    <string name="workers_subtitle">Orca-style minimal worker status &amp; multi-bot timeline</string>
-    <string name="workers_bar_running">Running (%1$d)</string>
-    <string name="workers_bar_idle">All workers settled</string>
-    <string name="workers_bar_expand">Expand workers</string>
-    <string name="workers_bar_collapse">Collapse workers</string>
-    <string name="workers_state_spawning">Spawning</string>
+    <string name="workers_bar_running">Running</string>
+    <string name="workers_bar_idle">All tasks finished</string>
+    <string name="workers_state_spawning">Starting</string>
     <string name="workers_state_running">Running</string>
     <string name="workers_state_waiting">Waiting</string>
     <string name="workers_state_stopping">Stopping</string>
-    <string name="workers_state_completed">Completed</string>
+    <string name="workers_state_completed">Done</string>
     <string name="workers_state_failed">Failed</string>
-    <string name="workers_state_cancelled">Cancelled</string>
-    <string name="workers_detail_title">Worker Context</string>
-    <string name="workers_detail_role">Role: %1$s</string>
-    <string name="workers_detail_summary_label">Summary (&lt;=150 chars)</string>
-    <string name="workers_action_cancel">Cancel worker</string>
-    <string name="workers_cancel_dialog_title">Cascade cancel worker?</string>
-    <string name="workers_cancel_dialog_body">This stops the selected subagent and propagates cancellation to any active child calls.</string>
-    <string name="workers_cancel_confirm">Cancel</string>
-    <string name="workers_timeline_title">Multi-Bot Message Timeline</string>
-    <string name="workers_sample_1_name">ui-builder</string>
-    <string name="workers_sample_1_role">DawnUI Engineer</string>
-    <string name="workers_sample_1_summary">Implemented WorkBuddy layout with 100% DawnUI controls and bilingual string resources.</string>
-    <string name="workers_sample_2_name">ci-verifier</string>
-    <string name="workers_sample_2_role">Gate Auditor</string>
-    <string name="workers_sample_2_summary">Queued compileDebugKotlin and 4/4 CI gate checks for Android modules.</string>
-    <string name="workers_sample_msg_1">ui-builder finished feature-chat and feature-items scaffolding.</string>
-    <string name="workers_sample_msg_2">ci-verifier waiting for W3-C batch commit before running gate checks.</string>
+    <string name="workers_state_cancelled">Stopped</string>
+    <string name="workers_detail_status_label">Status</string>
+    <string name="workers_detail_summary_label">Summary</string>
+    <string name="workers_detail_context_label">Scope</string>
+    <string name="workers_action_cancel">Stop task</string>
+    <string name="workers_cancel_dialog_title">Stop this task?</string>
+    <string name="workers_cancel_dialog_body">This stops the selected task and any steps it started.</string>
+    <string name="workers_cancel_confirm">Stop</string>
+    <string name="workers_timeline_title">Updates</string>
+    <string name="workers_recipient_main">Main</string>
+    <string name="workers_sample_1_name">Interface Design</string>
+    <string name="workers_sample_1_role">Layout &amp; Copy</string>
+    <string name="workers_sample_1_summary">Refining the mobile layout and refreshing bilingual labels.</string>
+    <string name="workers_sample_1_context">Chat and workspace views</string>
+    <string name="workers_sample_2_name">Quality Check</string>
+    <string name="workers_sample_2_role">Build &amp; Verification</string>
+    <string name="workers_sample_2_summary">Ready to run build and consistency checks after updates finish.</string>
+    <string name="workers_sample_2_context">Scheduled after layout updates</string>
+    <string name="workers_sample_msg_1">Finished simplifying the conversation and workspace views.</string>
+    <string name="workers_sample_msg_2">Waiting for the current changes before starting verification.</string>
 </resources>
