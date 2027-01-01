@@ -6,6 +6,7 @@ import com.huayu.agent.bridge.contracts.CoreRpcClient
 import com.huayu.agent.bridge.contracts.CoreRpcRequest
 import com.huayu.agent.bridge.contracts.CredentialRef
 import java.net.URI
+import java.util.Locale
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
@@ -43,6 +44,19 @@ data class ChatReplyPayload(
     val text: String,
     val reasoning: String? = null,
     val toolCalls: List<ToolLoopCardModel> = emptyList(),
+    val reportedTokens: Long? = null,
+)
+
+@Immutable
+data class ContextSnapshot(
+    val totalMessages: Int,
+    val userMessages: Int,
+    val assistantMessages: Int,
+    val totalBytes: Int,
+    val attachmentCount: Int,
+    val serverReportedTokens: Long?,
+    val contextWindowTokens: Long?,
+    val usedRatio: Float?,
 )
 
 @Immutable
@@ -89,7 +103,49 @@ data class ChatUiState(
     val showAttachSheet: Boolean = false,
     val showModelSheet: Boolean = false,
     val showKeyPoolSheet: Boolean = false,
+    val showContextSheet: Boolean = false,
+    val contextWindowTokens: Long? = null,
+    val serverReportedTokens: Long? = null,
 )
+
+internal fun messageUtf8Bytes(item: ChatMessageItem): Int =
+    item.content.toByteArray(Charsets.UTF_8).size +
+        (item.reasoning?.toByteArray(Charsets.UTF_8)?.size ?: 0)
+
+internal fun formatUtf8Bytes(bytes: Int): String = if (bytes < 1024) {
+    "$bytes B"
+} else {
+    String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+}
+
+internal fun formatTokenCount(tokens: Long): String = when {
+    tokens >= 1_000_000L -> String.format(Locale.US, "%.1fM", tokens / 1_000_000.0)
+    tokens >= 10_000L -> String.format(Locale.US, "%.1fK", tokens / 1_000.0)
+    else -> tokens.toString()
+}
+
+internal fun computeContextSnapshot(state: ChatUiState): ContextSnapshot {
+    val userCount = state.messages.count { it.isUser }
+    val assistantCount = state.messages.size - userCount
+    val totalBytes = state.messages.sumOf { messageUtf8Bytes(it) }
+    val window = state.contextWindowTokens?.takeIf { it > 0L }
+    val used = state.serverReportedTokens?.takeIf { it >= 0L }
+    val ratio = if (used != null && window != null) {
+        (used.toFloat() / window.toFloat()).coerceIn(0f, 1f)
+    } else {
+        null
+    }
+    return ContextSnapshot(
+        totalMessages = state.messages.size,
+        userMessages = userCount,
+        assistantMessages = assistantCount,
+        totalBytes = totalBytes,
+        attachmentCount = state.attachedFiles.size,
+        serverReportedTokens = used,
+        contextWindowTokens = window,
+        usedRatio = ratio,
+    )
+}
 
 internal fun availableModelsForPool(pool: List<NamedKeyEntry>): List<ModelOption> =
     pool.mapNotNull { entry ->
@@ -191,6 +247,40 @@ class ChatRpcGateway(
         return response.ok
     }
 
+    suspend fun fetchContextWindowTokens(modelId: String): Long? {
+        val target = modelId.trim()
+        if (target.isEmpty()) return null
+        val client = rpcClient ?: return null
+        val response = runCatching {
+            client.call(
+                CoreRpcRequest(
+                    requestId = "cat_${UUID.randomUUID()}",
+                    plane = AuthzPlane.Admin,
+                    method = "catalog.list",
+                    paramsJson = "{}",
+                ),
+            )
+        }.getOrNull() ?: return null
+        if (!response.ok) return null
+        val raw = response.resultJson ?: return null
+        return parseContextWindowTokens(raw, target)
+    }
+
+    private fun parseContextWindowTokens(raw: String, modelId: String): Long? {
+        val root = runCatching { JSONObject(raw.trim()) }.getOrNull() ?: return null
+        val models = root.optJSONArray("models") ?: return null
+        for (index in 0 until models.length()) {
+            val item = models.optJSONObject(index) ?: continue
+            val id = item.optString("id").trim()
+            if (id.equals(modelId, ignoreCase = true) || id.endsWith("/$modelId", ignoreCase = true)) {
+                val fields = item.optJSONObject("fields") ?: continue
+                val ctx = fields.optLong("context", -1L)
+                if (ctx > 0L) return ctx
+            }
+        }
+        return null
+    }
+
     private fun parseReplyPayload(raw: String): ChatReplyPayload {
         val trimmed = raw.trim()
         if (!trimmed.startsWith("{")) {
@@ -209,7 +299,25 @@ class ChatRpcGateway(
                 obj.optString(key).takeIf { it.isNotBlank() }
             }
         val calls = parseToolCalls(obj.optJSONArray("toolCalls") ?: obj.optJSONArray("steps"))
-        return ChatReplyPayload(text = text, reasoning = reasoning, toolCalls = calls)
+        val reportedTokens = parseReportedTokens(obj)
+        return ChatReplyPayload(
+            text = text,
+            reasoning = reasoning,
+            toolCalls = calls,
+            reportedTokens = reportedTokens,
+        )
+    }
+
+    private fun parseReportedTokens(obj: JSONObject): Long? {
+        val usage = obj.optJSONObject("usage")
+        if (usage != null) {
+            listOf("total_tokens", "prompt_tokens", "input_tokens").forEach { key ->
+                val value = usage.optLong(key, -1L)
+                if (value > 0L) return value
+            }
+        }
+        val rootTotal = obj.optLong("totalTokens", -1L)
+        return rootTotal.takeIf { it > 0L }
     }
 
     private fun parseToolCalls(array: JSONArray?): List<ToolLoopCardModel> {

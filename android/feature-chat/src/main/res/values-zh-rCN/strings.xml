@@ -69,5 +69,22 @@
     <string name="chat_error_deterministic_4xx">请求被拒绝（%1$s），此类错误不会自动重试</string>
     <string name="chat_error_empty_prompt">请输入内容后再发送</string>
     <string name="chat_error_no_model">请先配置模型与密钥</string>
+    <string name="chat_context_ring_desc">当前上下文</string>
+    <string name="chat_context_sheet_title">当前上下文</string>
+    <string name="chat_context_tokens_pair">%1$s / %2$s Tokens</string>
+    <string name="chat_context_local_summary">%1$s · %2$d 条消息</string>
+    <string name="chat_context_no_window_hint">暂未获取到模型窗口上限，仅展示本地真实统计</string>
+    <string name="chat_context_row_messages">消息条数</string>
+    <string name="chat_context_messages_value">共 %1$d 条（你 %2$d / 助手 %3$d）</string>
+    <string name="chat_context_row_bytes">本地占用</string>
+    <string name="chat_context_row_attachments">待发附件</string>
+    <string name="chat_context_attachments_value">%1$d 个</string>
+    <string name="chat_context_row_model">当前模型</string>
+    <string name="chat_context_section_messages">消息明细</string>
+    <string name="chat_context_empty_messages">当前对话还没有上下文内容</string>
+    <string name="chat_context_role_user">你</string>
+    <string name="chat_context_role_assistant">助手</string>
+    <string name="chat_context_tool_count">%1$d 个工具调用</string>
+    <string name="chat_context_empty_body">（无文本内容）</string>
     <string name="chat_offline_response">已收到你的消息。当前处于离线演示模式，连接引擎后即可实时回复。</string>
 </resources>

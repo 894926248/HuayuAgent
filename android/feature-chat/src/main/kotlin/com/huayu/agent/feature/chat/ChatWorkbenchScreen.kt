@@ -1,6 +1,9 @@
 package com.huayu.agent.feature.chat
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,7 +18,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -25,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -58,9 +61,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,9 +81,11 @@ import com.huayu.agent.design.DawnChecklistStatus
 import com.huayu.agent.design.DawnComposerCapsule
 import com.huayu.agent.design.DawnCorners
 import com.huayu.agent.design.DawnEmptyState
+import com.huayu.agent.design.DawnGroupDivider
 import com.huayu.agent.design.DawnInlineErrorBanner
 import com.huayu.agent.design.DawnListRow
 import com.huayu.agent.design.DawnModelChip
+import com.huayu.agent.design.DawnMotion
 import com.huayu.agent.design.DawnPalette
 import com.huayu.agent.design.DawnProcessToggleRow
 import com.huayu.agent.design.DawnSectionGroup
@@ -124,6 +133,26 @@ fun ChatWorkbenchScreen(
     val sampleFile = stringResource(R.string.chat_attach_sample_file)
 
     val activeModelChipLabel = state.activeModel?.takeIf { it.isNotBlank() } ?: unconfiguredModelLabel
+    val contextSnapshot = remember(
+        state.messages,
+        state.attachedFiles,
+        state.serverReportedTokens,
+        state.contextWindowTokens,
+    ) {
+        computeContextSnapshot(state)
+    }
+
+    LaunchedEffect(state.activeModel, rpcClient) {
+        val modelId = state.activeModel?.trim().orEmpty()
+        if (modelId.isEmpty()) {
+            state = state.copy(contextWindowTokens = null)
+        } else {
+            val fetched = gateway.fetchContextWindowTokens(modelId)
+            if (state.activeModel?.trim() == modelId) {
+                state = state.copy(contextWindowTokens = fetched)
+            }
+        }
+    }
 
     LaunchedEffect(state.messages.size) {
         if (state.messages.isNotEmpty()) {
@@ -186,6 +215,7 @@ fun ChatWorkbenchScreen(
                     state = state.copy(
                         isStreaming = false,
                         activeRunId = null,
+                        serverReportedTokens = reply.reportedTokens,
                         messages = state.messages.map { item ->
                             if (item.id == assistantId) {
                                 item.copy(
@@ -259,8 +289,7 @@ fun ChatWorkbenchScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(DawnPalette.bgCanvas())
-            .imePadding(),
+            .background(DawnPalette.bgCanvas()),
     ) {
         DawnInlineErrorBanner(
             message = state.errorMessage,
@@ -358,6 +387,10 @@ fun ChatWorkbenchScreen(
                     leadingIcon = DawnRoundedIcons.Bolt,
                     onClick = { state = state.copy(showModelSheet = true) },
                 )
+                ContextUsageRing(
+                    snapshot = contextSnapshot,
+                    onClick = { state = state.copy(showContextSheet = true) },
+                )
             },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { submitPrompt(state.composerText) }),
@@ -410,9 +443,11 @@ fun ChatWorkbenchScreen(
             activeModel = state.activeModel,
             models = availableModelsForPool(state.keyPool),
             onSelectModel = { option ->
+                val changed = option.modelId != state.activeModel
                 state = state.copy(
                     activeChannel = option.channel,
                     activeModel = option.modelId,
+                    contextWindowTokens = if (changed) null else state.contextWindowTokens,
                     errorMessage = null,
                     showModelSheet = false,
                 )
@@ -437,6 +472,7 @@ fun ChatWorkbenchScreen(
                     keyPool = updatedPool,
                     activeChannel = if (shouldSelect) entry.channel.trim() else state.activeChannel,
                     activeModel = if (shouldSelect) entryModel else state.activeModel,
+                    contextWindowTokens = if (shouldSelect) null else state.contextWindowTokens,
                     errorMessage = if (shouldSelect) null else state.errorMessage,
                 )
                 scope.launch { gateway.upsertKeyRef(entry) }
@@ -461,9 +497,25 @@ fun ChatWorkbenchScreen(
                     keyPool = updatedPool,
                     activeChannel = if (stillValid) state.activeChannel else null,
                     activeModel = if (stillValid) state.activeModel else null,
+                    contextWindowTokens = if (stillValid) state.contextWindowTokens else null,
                 )
             },
             onDismiss = { state = state.copy(showKeyPoolSheet = false) },
+        )
+    }
+
+    if (state.showContextSheet) {
+        CurrentContextSheet(
+            snapshot = contextSnapshot,
+            messages = state.messages,
+            modelLabel = activeModelChipLabel,
+            compactionEnabled = state.policy.sweetSpotCompactionEnabled,
+            onToggleCompaction = { enabled ->
+                state = state.copy(
+                    policy = state.policy.copy(sweetSpotCompactionEnabled = enabled),
+                )
+            },
+            onDismiss = { state = state.copy(showContextSheet = false) },
         )
     }
 }
@@ -922,5 +974,360 @@ private fun QuickPromptPill(
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+@Composable
+private fun ContextUsageRing(
+    snapshot: ContextSnapshot,
+    onClick: () -> Unit,
+) {
+    val ringDesc = stringResource(R.string.chat_context_ring_desc)
+    val usedRatio = snapshot.usedRatio
+    val animatedSweep by animateFloatAsState(
+        targetValue = if (usedRatio != null) 360f * usedRatio else 0f,
+        animationSpec = tween(durationMillis = 360, easing = DawnMotion.CrispOut),
+        label = "composerContextRingSweep",
+    )
+    val trackColor = when {
+        usedRatio == null && snapshot.totalMessages > 0 -> DawnPalette.textSecondary().copy(alpha = 0.42f)
+        else -> DawnPalette.textMuted().copy(alpha = 0.24f)
+    }
+    val progressColor = if (usedRatio != null && usedRatio >= 0.85f) {
+        DawnPalette.warning()
+    } else {
+        DawnPalette.textPrimary()
+    }
+
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .semantics { contentDescription = ringDesc }
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.size(19.dp)) {
+            val strokePx = 2.2.dp.toPx()
+            val inset = strokePx / 2f
+            val arcSize = androidx.compose.ui.geometry.Size(
+                width = size.width - strokePx,
+                height = size.height - strokePx,
+            )
+            val topLeft = androidx.compose.ui.geometry.Offset(inset, inset)
+            drawArc(
+                color = trackColor,
+                startAngle = 0f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round),
+            )
+            if (usedRatio != null && animatedSweep > 0f) {
+                drawArc(
+                    color = progressColor,
+                    startAngle = -90f,
+                    sweepAngle = animatedSweep,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CurrentContextSheet(
+    snapshot: ContextSnapshot,
+    messages: List<ChatMessageItem>,
+    modelLabel: String,
+    compactionEnabled: Boolean,
+    onToggleCompaction: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val usedRatio = snapshot.usedRatio
+    val animatedSweep by animateFloatAsState(
+        targetValue = if (usedRatio != null) 360f * usedRatio else 0f,
+        animationSpec = tween(durationMillis = 420, easing = DawnMotion.CrispOut),
+        label = "sheetContextRingSweep",
+    )
+    val trackColor = DawnPalette.textMuted().copy(alpha = 0.22f)
+    val progressColor = if (usedRatio != null && usedRatio >= 0.85f) {
+        DawnPalette.warning()
+    } else {
+        DawnPalette.textPrimary()
+    }
+    val ringCenterText = if (usedRatio != null) {
+        "${(usedRatio * 100f).toInt()}%"
+    } else {
+        "—"
+    }
+
+    DawnBottomSheet(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.chat_context_sheet_title),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = DawnSpacing.screenH, vertical = DawnSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(DawnSpacing.lg),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = DawnSpacing.xs),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(DawnSpacing.sm),
+            ) {
+                Box(
+                    modifier = Modifier.size(64.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val strokePx = 4.5.dp.toPx()
+                        val inset = strokePx / 2f
+                        val arcSize = androidx.compose.ui.geometry.Size(
+                            width = size.width - strokePx,
+                            height = size.height - strokePx,
+                        )
+                        val topLeft = androidx.compose.ui.geometry.Offset(inset, inset)
+                        drawArc(
+                            color = trackColor,
+                            startAngle = 0f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                        )
+                        if (usedRatio != null && animatedSweep > 0f) {
+                            drawArc(
+                                color = progressColor,
+                                startAngle = -90f,
+                                sweepAngle = animatedSweep,
+                                useCenter = false,
+                                topLeft = topLeft,
+                                size = arcSize,
+                                style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                            )
+                        }
+                    }
+                    Text(
+                        text = ringCenterText,
+                        style = DawnTextStyles.rowTitle.copy(fontWeight = FontWeight.SemiBold),
+                        color = DawnPalette.textPrimary(),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+
+                if (
+                    usedRatio != null &&
+                    snapshot.serverReportedTokens != null &&
+                    snapshot.contextWindowTokens != null
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.chat_context_tokens_pair,
+                            formatTokenCount(snapshot.serverReportedTokens),
+                            formatTokenCount(snapshot.contextWindowTokens),
+                        ),
+                        style = DawnTextStyles.captionText,
+                        color = DawnPalette.textSecondary(),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                } else {
+                    Text(
+                        text = stringResource(
+                            R.string.chat_context_local_summary,
+                            formatUtf8Bytes(snapshot.totalBytes),
+                            snapshot.totalMessages,
+                        ),
+                        style = DawnTextStyles.body,
+                        color = DawnPalette.textPrimary(),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Text(
+                        text = stringResource(R.string.chat_context_no_window_hint),
+                        style = DawnTextStyles.captionText,
+                        color = DawnPalette.textMuted(),
+                    )
+                }
+            }
+
+            DawnSectionGroup {
+                DawnListRow(
+                    title = stringResource(R.string.chat_context_row_messages),
+                    trailing = {
+                        Text(
+                            text = stringResource(
+                                R.string.chat_context_messages_value,
+                                snapshot.totalMessages,
+                                snapshot.userMessages,
+                                snapshot.assistantMessages,
+                            ),
+                            style = DawnTextStyles.captionText,
+                            color = DawnPalette.textSecondary(),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    },
+                    showDivider = false,
+                )
+                DawnListRow(
+                    title = stringResource(R.string.chat_context_row_bytes),
+                    trailing = {
+                        Text(
+                            text = formatUtf8Bytes(snapshot.totalBytes),
+                            style = DawnTextStyles.captionText,
+                            color = DawnPalette.textSecondary(),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    },
+                    showDivider = false,
+                )
+                DawnListRow(
+                    title = stringResource(R.string.chat_context_row_attachments),
+                    trailing = {
+                        Text(
+                            text = stringResource(
+                                R.string.chat_context_attachments_value,
+                                snapshot.attachmentCount,
+                            ),
+                            style = DawnTextStyles.captionText,
+                            color = DawnPalette.textSecondary(),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    },
+                    showDivider = false,
+                )
+                DawnListRow(
+                    title = stringResource(R.string.chat_context_row_model),
+                    trailing = {
+                        Text(
+                            text = modelLabel,
+                            style = DawnTextStyles.captionText,
+                            color = DawnPalette.textSecondary(),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    showDivider = false,
+                )
+                DawnSwitchRow(
+                    title = stringResource(R.string.chat_sheet_compaction_title),
+                    subtitle = stringResource(R.string.chat_sheet_compaction_desc),
+                    checked = compactionEnabled,
+                    onCheckedChange = onToggleCompaction,
+                    leadingIcon = Icons.Rounded.Layers,
+                    modifier = Modifier.padding(horizontal = DawnSpacing.lg, vertical = 8.dp),
+                )
+            }
+
+            DawnSectionGroup(
+                header = stringResource(R.string.chat_context_section_messages),
+            ) {
+                if (messages.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.chat_context_empty_messages),
+                        style = DawnTextStyles.captionText,
+                        color = DawnPalette.textMuted(),
+                        modifier = Modifier.padding(horizontal = DawnSpacing.lg, vertical = DawnSpacing.md),
+                    )
+                } else {
+                    messages.forEachIndexed { idx, msg ->
+                        ContextMessageEntryRow(
+                            index = idx,
+                            item = msg,
+                            showDivider = idx < messages.lastIndex,
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(DawnSpacing.xs))
+        }
+    }
+}
+
+@Composable
+private fun ContextMessageEntryRow(
+    index: Int,
+    item: ChatMessageItem,
+    showDivider: Boolean,
+) {
+    var expanded by remember(item.id) { mutableStateOf(false) }
+    val roleLabel = stringResource(
+        if (item.isUser) R.string.chat_context_role_user else R.string.chat_context_role_assistant,
+    )
+    val bytesText = formatUtf8Bytes(messageUtf8Bytes(item))
+    val bodyText = item.content.ifBlank { item.reasoning.orEmpty() }
+        .ifBlank { stringResource(R.string.chat_context_empty_body) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button) { expanded = !expanded }
+            .padding(horizontal = DawnSpacing.lg, vertical = DawnSpacing.md),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = roleLabel,
+                style = DawnTextStyles.compactLabel.copy(fontWeight = FontWeight.Medium),
+                color = DawnPalette.textPrimary(),
+                maxLines = 1,
+                softWrap = false,
+            )
+            Text(
+                text = "#${index + 1}",
+                style = DawnTextStyles.microLabel,
+                color = DawnPalette.textMuted(),
+                maxLines = 1,
+                softWrap = false,
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            if (item.toolCalls.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.chat_context_tool_count, item.toolCalls.size),
+                    style = DawnTextStyles.microLabel,
+                    color = DawnPalette.textSecondary(),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            Text(
+                text = bytesText,
+                style = DawnTextStyles.microLabel,
+                color = DawnPalette.textMuted(),
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+        Text(
+            text = bodyText,
+            style = DawnTextStyles.captionText,
+            color = DawnPalette.textSecondary(),
+            maxLines = if (expanded) Int.MAX_VALUE else 3,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+    if (showDivider) {
+        DawnGroupDivider()
     }
 }

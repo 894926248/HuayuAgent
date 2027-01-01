@@ -69,5 +69,22 @@
     <string name="chat_error_deterministic_4xx">Request rejected (%1$s). This error is not retried.</string>
     <string name="chat_error_empty_prompt">Enter a message before sending.</string>
     <string name="chat_error_no_model">Configure a model and key first</string>
+    <string name="chat_context_ring_desc">Current context</string>
+    <string name="chat_context_sheet_title">Current Context</string>
+    <string name="chat_context_tokens_pair">%1$s / %2$s tokens</string>
+    <string name="chat_context_local_summary">%1$s · %2$d messages</string>
+    <string name="chat_context_no_window_hint">Model context limit unavailable; showing local stats only.</string>
+    <string name="chat_context_row_messages">Messages</string>
+    <string name="chat_context_messages_value">%1$d total (You %2$d / Assistant %3$d)</string>
+    <string name="chat_context_row_bytes">Local size</string>
+    <string name="chat_context_row_attachments">Pending attachments</string>
+    <string name="chat_context_attachments_value">%1$d files</string>
+    <string name="chat_context_row_model">Current model</string>
+    <string name="chat_context_section_messages">Message Breakdown</string>
+    <string name="chat_context_empty_messages">No context in this conversation yet.</string>
+    <string name="chat_context_role_user">You</string>
+    <string name="chat_context_role_assistant">Assistant</string>
+    <string name="chat_context_tool_count">%1$d tool calls</string>
+    <string name="chat_context_empty_body">(No text content)</string>
     <string name="chat_offline_response">Message received. Connect the local runtime engine to stream live replies.</string>
 </resources>
