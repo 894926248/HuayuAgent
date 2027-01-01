@@ -2,6 +2,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
 use std::{
+    collections::{BTreeMap, HashSet},
     fs::{self, File},
     io::{self, Read, Seek, Write},
     path::{Component, Path, PathBuf},
@@ -316,6 +317,118 @@ fn resolver_falls_back_on_denied_read_and_preserves_existing_config() {
     assert_eq!(fs::read(resolver).unwrap(), b"custom");
 }
 
+// All archive links (including those already created) are in this map. Resolve
+// their components ourselves, never letting the OS follow an unchecked link.
+fn materialize_link(
+    stage: &Path,
+    dest: &Path,
+    links: &BTreeMap<PathBuf, PathBuf>,
+) -> io::Result<()> {
+    let invalid = io::ErrorKind::InvalidData;
+    let mut pending = dest.strip_prefix(stage).map_err(|_| invalid)?.to_owned();
+    let mut seen = HashSet::new();
+    'resolve: loop {
+        let mut path = stage.to_owned();
+        let mut parts = pending.components();
+        while let Some(part) = parts.next() {
+            match part {
+                Component::Normal(name) => path.push(name),
+                Component::CurDir => continue,
+                _ => return Err(invalid.into()),
+            }
+            if let Some(target) = links.get(&path) {
+                if seen.len() == 16 || !seen.insert(path.clone()) {
+                    return Err(invalid.into());
+                }
+                let mut next = path
+                    .parent()
+                    .unwrap()
+                    .strip_prefix(stage)
+                    .map_err(|_| invalid)?
+                    .to_owned();
+                for component in target.components() {
+                    match component {
+                        Component::Normal(name) => next.push(name),
+                        Component::CurDir => (),
+                        Component::ParentDir if next.pop() => (),
+                        _ => return Err(invalid.into()),
+                    }
+                }
+                next.push(parts.as_path());
+                pending = next;
+                continue 'resolve;
+            }
+            let meta = match fs::symlink_metadata(&path) {
+                Ok(meta) => meta,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+                Err(e) => return Err(e),
+            };
+            if meta.is_symlink() {
+                return Err(invalid.into());
+            }
+            if meta.is_file() && parts.as_path().as_os_str().is_empty() {
+                return match fs::hard_link(&path, dest) {
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            io::ErrorKind::PermissionDenied | io::ErrorKind::CrossesDevices
+                        ) =>
+                    {
+                        // Reserve the destination exclusively so copy cannot overwrite an archive entry.
+                        File::create_new(dest)?;
+                        fs::copy(&path, dest)?;
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::PermissionsExt;
+                            fs::set_permissions(
+                                dest,
+                                fs::Permissions::from_mode(meta.permissions().mode() & 0o777),
+                            )?;
+                        }
+                        Ok(())
+                    }
+                    result => result,
+                };
+            }
+        }
+        return Ok(()); // directory targets have no regular-file equivalent
+    }
+}
+
+#[test]
+fn materializes_deferred_file_chain_and_rejects_escapes_and_cycles() {
+    let temp = tempfile::tempdir().unwrap();
+    let stage = temp.path();
+    let bin = stage.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let source = bin.join("busybox");
+    fs::write(&source, b"payload").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&source, fs::Permissions::from_mode(0o751)).unwrap();
+    }
+    let shell = bin.join("sh");
+    let alias = bin.join("alias");
+    let mut links = BTreeMap::from([
+        (shell.clone(), PathBuf::from("../bin/alias")),
+        (alias.clone(), PathBuf::from("../bin/busybox")),
+    ]);
+    materialize_link(stage, &shell, &links).unwrap();
+    assert_eq!(fs::read(&shell).unwrap(), b"payload");
+    assert_eq!(
+        fs::metadata(&shell).unwrap().permissions(),
+        fs::metadata(source).unwrap().permissions()
+    );
+    for target in ["../../outside", "../bin/sh"] {
+        links.insert(alias.clone(), target.into());
+        assert_eq!(
+            materialize_link(stage, &alias, &links).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+    }
+}
+
 fn unpack(file: &File, stage: &Path) -> Result<(), PutError> {
     let invalid = || PutError::Protocol("ROOTFS_EXTRACTION_FAILED");
     let archive = |e: io::Error| match e.kind() {
@@ -328,7 +441,7 @@ fn unpack(file: &File, stage: &Path) -> Result<(), PutError> {
     let mut tar = tar::Archive::new(
         GzDecoder::new(file).take(tree_budget().map_err(storage("tree_budget"))?),
     );
-    let mut links = Vec::new();
+    let mut links = BTreeMap::new();
     let mut files = 0;
     // Same entry ceiling as the host HyRuntimeArchiveExtractor. Raw entries
     // disallow extension records allocating unbounded names or sparse files.
@@ -371,7 +484,12 @@ fn unpack(file: &File, stage: &Path) -> Result<(), PutError> {
             files += 1;
         } else if kind.is_symlink() {
             let target = entry.link_name().map_err(archive)?.ok_or_else(invalid)?;
-            links.push((dest, relative_target(parent, &target).map_err(archive)?));
+            if links
+                .insert(dest, relative_target(parent, &target).map_err(archive)?)
+                .is_some()
+            {
+                return Err(invalid());
+            }
         } else {
             return Err(invalid());
         }
@@ -382,18 +500,27 @@ fn unpack(file: &File, stage: &Path) -> Result<(), PutError> {
         return Err(invalid());
     }
     #[cfg(target_os = "android")]
-    {
-        let resolver = stage.join("etc/resolv.conf");
-        if !links.iter().any(|(dest, _)| dest == &resolver) {
-            seed_resolver(stage, || fs::read("/etc/resolv.conf"))
-                .map_err(storage("unpack_resolv"))?;
-        }
+    if !links.contains_key(&stage.join("etc/resolv.conf")) {
+        seed_resolver(stage, || fs::read("/etc/resolv.conf")).map_err(storage("unpack_resolv"))?;
     }
-    for (dest, target) in links {
+    for (dest, target) in &links {
         #[cfg(unix)]
-        std::os::unix::fs::symlink(target, dest).map_err(storage("unpack_symlink"))?;
+        let result = std::os::unix::fs::symlink(target, dest);
         #[cfg(windows)]
-        std::os::windows::fs::symlink_file(target, dest).map_err(storage("unpack_symlink"))?;
+        let result = std::os::windows::fs::symlink_file(target, dest);
+        match result {
+            Ok(()) => (),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::PermissionDenied | io::ErrorKind::Unsupported
+                ) =>
+            {
+                materialize_link(stage, dest, &links)
+                    .map_err(storage("unpack_symlink_fallback"))?;
+            }
+            Err(e) => return Err(storage("unpack_symlink")(e)),
+        }
     }
     Ok(())
 }
