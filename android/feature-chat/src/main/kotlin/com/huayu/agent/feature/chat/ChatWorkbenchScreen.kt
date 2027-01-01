@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +19,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -32,9 +32,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.FactCheck
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Key
@@ -43,6 +45,8 @@ import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -58,6 +62,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -110,10 +117,10 @@ fun ChatWorkbenchScreen(
     val autoLabel = stringResource(R.string.chat_model_auto)
 
     val quickPrompts = listOf(
-        stringResource(R.string.chat_quick_prompt_plan),
-        stringResource(R.string.chat_quick_prompt_review),
-        stringResource(R.string.chat_quick_prompt_status),
-        stringResource(R.string.chat_quick_prompt_docs),
+        Icons.Outlined.FactCheck to stringResource(R.string.chat_quick_prompt_plan),
+        Icons.Outlined.Search to stringResource(R.string.chat_quick_prompt_review),
+        Icons.Outlined.Schedule to stringResource(R.string.chat_quick_prompt_status),
+        Icons.Outlined.Description to stringResource(R.string.chat_quick_prompt_docs),
     )
 
     val sampleCamera = stringResource(R.string.chat_attach_sample_camera)
@@ -276,30 +283,40 @@ fun ChatWorkbenchScreen(
         )
 
         if (state.messages.isEmpty()) {
-            Box(
+            Column(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.Start,
             ) {
-                DawnEmptyState(
-                    icon = Icons.Outlined.AutoAwesome,
-                    title = stringResource(R.string.chat_welcome_heading),
+                Text(
+                    text = stringResource(R.string.chat_welcome_heading),
+                    style = DawnTextStyles.heroGreeting.copy(
+                        fontSize = 28.sp,
+                        lineHeight = 36.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.3).sp,
+                    ),
+                    color = DawnPalette.textPrimary(),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(modifier = Modifier.height(20.dp))
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.Start,
                 ) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        quickPrompts.forEach { prompt ->
-                            QuickPromptPill(
-                                text = prompt,
-                                onClick = { submitPrompt(prompt) },
-                            )
-                        }
+                    quickPrompts.forEach { (icon, prompt) ->
+                        QuickPromptPill(
+                            icon = icon,
+                            text = prompt,
+                            onClick = { submitPrompt(prompt) },
+                        )
                     }
                 }
+                Spacer(modifier = Modifier.height(28.dp))
             }
         } else {
             LazyColumn(
@@ -352,7 +369,7 @@ fun ChatWorkbenchScreen(
             leadingSlot = {
                 DawnModelChip(
                     label = activeModelChipLabel,
-                    leadingIcon = Icons.Outlined.AutoAwesome,
+                    leadingIcon = Icons.Outlined.Bolt,
                     onClick = { state = state.copy(showModelSheet = true) },
                 )
             },
@@ -846,7 +863,7 @@ private fun ModelPickerSheet(
                             } else {
                                 null
                             },
-                            showDivider = idx < models.lastIndex,
+                            showDivider = false,
                             onClick = { onSelectModel(option) },
                         )
                     }
@@ -875,28 +892,57 @@ private fun ModelPickerSheet(
 
 @Composable
 private fun QuickPromptPill(
+    icon: ImageVector,
     text: String,
     onClick: () -> Unit,
 ) {
+    val isDark = DawnPalette.isDark()
     val shape = RoundedCornerShape(DawnCorners.pill)
-    Box(
+    val shadowModifier = if (isDark) {
+        Modifier
+    } else {
+        Modifier.shadow(
+            elevation = 4.dp,
+            shape = shape,
+            ambientColor = Color.Black.copy(alpha = 0.04f),
+            spotColor = Color.Black.copy(alpha = 0.055f),
+        )
+    }
+    val borderModifier = if (isDark) {
+        Modifier.border(0.5.dp, Color.White.copy(alpha = 0.06f), shape)
+    } else {
+        Modifier
+    }
+
+    Row(
         modifier = Modifier
+            .wrapContentWidth()
+            .height(42.dp)
+            .then(shadowModifier)
             .clip(shape)
-            .background(DawnPalette.bgSurface())
-            .border(0.5.dp, DawnPalette.borderHairline(), shape)
+            .background(DawnPalette.floatingPillBg())
+            .then(borderModifier)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 9.dp),
-        contentAlignment = Alignment.Center,
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = DawnPalette.textPrimary(),
+            modifier = Modifier.size(16.dp),
+        )
         Text(
             text = text,
-            style = DawnTextStyles.compactLabel.copy(
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
+            style = DawnTextStyles.body.copy(
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Normal,
             ),
-            color = DawnPalette.textSecondary(),
+            color = DawnPalette.textPrimary(),
             maxLines = 1,
             softWrap = false,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

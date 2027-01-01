@@ -42,14 +42,18 @@ fun DawnTopBarActionPill(
     modifier: Modifier = Modifier,
     content: @Composable RowScope.() -> Unit,
 ) {
+    val isDark = DawnPalette.isDark()
     Surface(
         shape = CircleShape,
-        color = DawnPalette.current().surfaceLayer2Card,
-        border = BorderStroke(0.75.dp, DawnPalette.hairline()),
-        modifier = modifier.height(36.dp),
+        color = DawnPalette.floatingPillBg(),
+        border = if (isDark) BorderStroke(0.5.dp, Color.White.copy(alpha = 0.06f)) else null,
+        tonalElevation = 0.dp,
+        modifier = modifier
+            .height(40.dp)
+            .dawnSoftShadow(elevation = 6.dp, shape = CircleShape, isDark = isDark),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 3.dp),
+            modifier = Modifier.padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             content = content,
         )
@@ -183,11 +187,10 @@ fun <T> DawnCompactSegmentedPill(
 
     Row(
         modifier = modifier
-            .height(30.dp)
-            .clip(RoundedCornerShape(DawnCorners.compactSegment))
+            .height(32.dp)
+            .clip(RoundedCornerShape(DawnCorners.pill))
             .background(trackBg)
-            .border(0.75.dp, hairline, RoundedCornerShape(DawnCorners.compactSegment))
-            .padding(2.5.dp),
+            .padding(3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
@@ -205,11 +208,11 @@ fun <T> DawnCompactSegmentedPill(
             )
             Box(
                 modifier = Modifier
-                    .height(25.dp)
-                    .clip(RoundedCornerShape(7.dp))
+                    .height(26.dp)
+                    .clip(RoundedCornerShape(DawnCorners.pill))
                     .background(itemBg)
                     .clickable(enabled = enabled, role = Role.Tab) { onSelect(option) }
-                    .padding(horizontal = 11.dp),
+                    .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(

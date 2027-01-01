@@ -59,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -112,10 +113,9 @@ fun <T> DawnSegmentedControl(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(34.dp)
-            .clip(RoundedCornerShape(DawnCorners.control))
+            .height(36.dp)
+            .clip(RoundedCornerShape(DawnCorners.pill))
             .background(trackBg)
-            .border(0.75.dp, hairline, RoundedCornerShape(DawnCorners.control))
             .padding(3.dp),
     ) {
         val segmentWidth = maxWidth / options.size
@@ -127,9 +127,9 @@ fun <T> DawnSegmentedControl(
 
         Surface(
             color = pillBg,
-            shape = RoundedCornerShape(DawnCorners.compactSegment),
+            shape = RoundedCornerShape(DawnCorners.pill),
             shadowElevation = if (isDark) 0.dp else 1.5.dp,
-            border = if (isDark) BorderStroke(0.75.dp, DawnPalette.pillBorderDark()) else null,
+            border = if (isDark) BorderStroke(0.5.dp, Color.White.copy(alpha = 0.08f)) else null,
             modifier = Modifier
                 .offset(x = indicatorOffset)
                 .width(segmentWidth)
@@ -148,7 +148,7 @@ fun <T> DawnSegmentedControl(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(DawnCorners.compactSegment))
+                        .clip(RoundedCornerShape(DawnCorners.pill))
                         .clickable(
                             enabled = enabled,
                             role = Role.Tab,
@@ -223,18 +223,17 @@ fun <T> DawnChipRow(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(30.dp)
+                    .height(32.dp)
                     .scale(scale)
-                    .clip(RoundedCornerShape(DawnCorners.chip))
+                    .clip(RoundedCornerShape(DawnCorners.pill))
                     .background(bgColor)
-                    .border(0.75.dp, borderColor, RoundedCornerShape(DawnCorners.chip))
                     .clickable(
                         enabled = enabled,
                         role = Role.RadioButton,
                         interactionSource = interactionSource,
                         indication = null,
                     ) { onSelect(option) }
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -321,11 +320,15 @@ fun DawnTextField(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(38.dp)
+                .height(42.dp)
                 .clip(RoundedCornerShape(DawnCorners.control))
                 .background(bgColor)
-                .border(borderWidth, borderColor, RoundedCornerShape(DawnCorners.control))
-                .padding(horizontal = 11.dp),
+                .border(
+                    width = if (focused || isError) 1.dp else 0.dp,
+                    color = if (focused || isError) borderColor else Color.Transparent,
+                    shape = RoundedCornerShape(DawnCorners.control),
+                )
+                .padding(horizontal = 14.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
             Row(
@@ -461,9 +464,9 @@ fun DawnActionButton(
 
     Box(
         modifier = modifier
-            .height(36.dp)
+            .height(40.dp)
             .scale(scale)
-            .clip(RoundedCornerShape(DawnCorners.control))
+            .clip(RoundedCornerShape(DawnCorners.pill))
             .background(bgColor)
             .clickable(
                 enabled = active,
@@ -472,7 +475,7 @@ fun DawnActionButton(
                 indication = null,
                 onClick = onClick,
             )
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 18.dp),
         contentAlignment = Alignment.Center,
     ) {
         AnimatedContent(
@@ -613,11 +616,11 @@ fun DawnGhostButton(
 
     Box(
         modifier = modifier
-            .height(36.dp)
+            .height(40.dp)
             .scale(scale)
-            .clip(RoundedCornerShape(DawnCorners.control))
+            .clip(RoundedCornerShape(DawnCorners.pill))
             .background(bgColor)
-            .border(0.75.dp, DawnPalette.hairline(), RoundedCornerShape(DawnCorners.control))
+            .border(0.5.dp, DawnPalette.hairline(), RoundedCornerShape(DawnCorners.pill))
             .clickable(
                 enabled = active,
                 role = Role.Button,
@@ -625,7 +628,7 @@ fun DawnGhostButton(
                 indication = null,
                 onClick = onClick,
             )
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
         AnimatedContent(
@@ -753,6 +756,12 @@ fun DawnSwitchRow(
                 modifier = Modifier
                     .offset(x = thumbOffset)
                     .size(22.dp)
+                    .shadow(
+                        elevation = if (DawnPalette.isDark()) 0.dp else 1.5.dp,
+                        shape = CircleShape,
+                        ambientColor = Color.Black.copy(alpha = 0.08f),
+                        spotColor = Color.Black.copy(alpha = 0.12f),
+                    )
                     .clip(CircleShape)
                     .background(thumbColor),
             )
@@ -802,8 +811,8 @@ fun DawnInlineErrorBanner(
                 .offset { IntOffset(shakeOffset.value.roundToInt(), 0) }
                 .clip(RoundedCornerShape(DawnCorners.banner))
                 .background(DawnPalette.errorBg())
-                .border(0.75.dp, DawnPalette.errorBorder(), RoundedCornerShape(DawnCorners.banner))
-                .padding(horizontal = 11.dp, vertical = 9.dp),
+                .border(0.5.dp, DawnPalette.errorBorder(), RoundedCornerShape(DawnCorners.banner))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -863,13 +872,13 @@ fun DawnIconBadge(
     icon: ImageVector,
     modifier: Modifier = Modifier,
     tint: Color = DawnPalette.textSecondary(),
-    containerColor: Color = DawnPalette.bgSurfaceSubtle(),
-    iconSize: Dp = 18.dp,
-    cornerRadius: Dp = DawnCorners.control,
+    containerColor: Color = Color.Transparent,
+    iconSize: Dp = 20.dp,
+    cornerRadius: Dp = DawnCorners.pill,
 ) {
     Box(
         modifier = modifier
-            .size(34.dp)
+            .size(32.dp)
             .clip(RoundedCornerShape(cornerRadius))
             .background(containerColor),
         contentAlignment = Alignment.Center,

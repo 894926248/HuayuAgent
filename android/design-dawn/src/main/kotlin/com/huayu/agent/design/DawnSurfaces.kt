@@ -7,6 +7,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -94,23 +96,26 @@ import androidx.compose.ui.unit.sp
  * and crisp low-contrast hairlines only where needed in dark mode.
  */
 
-private fun Modifier.dawnSoftShadow(
+internal fun Modifier.dawnSoftShadow(
     elevation: Dp,
     shape: androidx.compose.ui.graphics.Shape,
     isDark: Boolean,
+    ambientAlpha: Float = 0.055f,
+    spotAlpha: Float = 0.07f,
 ): Modifier = if (isDark || elevation <= 0.dp) {
     this
 } else {
     shadow(
         elevation = elevation,
         shape = shape,
-        ambientColor = Color.Black.copy(alpha = 0.08f),
-        spotColor = Color.Black.copy(alpha = 0.12f),
+        ambientColor = Color.Black.copy(alpha = ambientAlpha),
+        spotColor = Color.Black.copy(alpha = spotAlpha),
     )
 }
 
 /**
- * Compact clickable project/workspace pill placed in the top-left slot next to the menu button.
+ * Borderless clickable project/workspace selector matching WorkBuddy mobile's top-left
+ * sub-label (`📁 项目 ›`). Zero capsule background or border clutter.
  */
 @Composable
 fun DawnProjectPill(
@@ -129,29 +134,12 @@ fun DawnProjectPill(
         animationSpec = DawnMotion.pressScaleSpec(),
         label = "dawn_project_pill_scale",
     )
-    val isDark = DawnPalette.isDark()
-    val fgColor = if (compact) DawnPalette.textSecondary() else DawnPalette.textPrimary()
-    val bgColor = if (compact) Color.Transparent else DawnPalette.floatingPillBg()
-    val borderModifier = if (!compact && isDark) {
-        Modifier.border(0.5.dp, DawnPalette.borderHairline(), CircleShape)
-    } else {
-        Modifier
-    }
-    val elevationModifier = if (!compact) {
-        Modifier
-            .height(36.dp)
-            .dawnSoftShadow(elevation = 4.dp, shape = CircleShape, isDark = isDark)
-    } else {
-        Modifier
-    }
+    val fgColor = DawnPalette.textSecondary()
 
     Row(
         modifier = modifier
-            .then(elevationModifier)
             .scale(scale)
-            .clip(CircleShape)
-            .background(bgColor)
-            .then(borderModifier)
+            .clip(RoundedCornerShape(DawnCorners.chip))
             .semantics { contentDescription = "$switchDesc: $label" }
             .clickable(
                 enabled = enabled,
@@ -160,22 +148,22 @@ fun DawnProjectPill(
                 indication = null,
                 onClick = onClick,
             )
-            .padding(
-                horizontal = if (compact) 2.dp else 12.dp,
-                vertical = if (compact) 1.dp else 0.dp,
-            ),
+            .padding(horizontal = 0.dp, vertical = 1.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Icon(
             imageVector = leadingIcon,
             contentDescription = null,
-            tint = if (compact) DawnPalette.textMuted() else DawnPalette.textSecondary(),
-            modifier = Modifier.size(if (compact) 13.dp else 16.dp),
+            tint = DawnPalette.textSecondary(),
+            modifier = Modifier.size(if (compact) 13.dp else 14.dp),
         )
         Text(
             text = label,
-            style = if (compact) DawnTextStyles.captionText else DawnTextStyles.controlLabelMedium,
+            style = DawnTextStyles.captionText.copy(
+                fontSize = if (compact) 12.5.sp else 13.sp,
+                lineHeight = 16.sp,
+            ),
             color = fgColor,
             maxLines = 1,
             softWrap = false,
@@ -183,20 +171,20 @@ fun DawnProjectPill(
             modifier = Modifier.weight(1f, fill = false),
         )
         Icon(
-            imageVector = Icons.Outlined.KeyboardArrowDown,
+            imageVector = Icons.Outlined.ChevronRight,
             contentDescription = null,
             tint = DawnPalette.textMuted(),
-            modifier = Modifier.size(if (compact) 13.dp else 15.dp),
+            modifier = Modifier.size(if (compact) 14.dp else 15.dp),
         )
     }
 }
 
 /**
- * Floating top bar aligned with WorkBuddy mobile:
- * - Left: 36dp circular floating menu pill (`[=]` staggered two-bar icon by default)
- * - Immediately next to it: title + optional clickable top-left project badge (or custom `leadingContent`)
- * - Right: merged 36dp floating capsule holding 1-2 icon actions
- * Zero bottom divider and zero heavy borders.
+ * Floating top bar aligned 1:1 with WorkBuddy mobile:
+ * - Left: 40dp circular floating menu pill (`( = )` staggered two-bar icon, zero border in light mode)
+ * - Immediately next to it: two clean borderless lines (`title` + clickable `📁 项目 ›`)
+ * - Right: merged 40dp floating capsule holding 1-2 icon actions
+ * Zero bottom divider and zero color-block capsules around the project label.
  */
 @Composable
 fun DawnFloatingTopBar(
@@ -212,7 +200,7 @@ fun DawnFloatingTopBar(
 ) {
     val isDark = DawnPalette.isDark()
     val pillBg = DawnPalette.floatingPillBg()
-    val hairlineBorder = if (isDark) BorderStroke(0.5.dp, DawnPalette.borderHairline()) else null
+    val hairlineBorder = if (isDark) BorderStroke(0.5.dp, Color.White.copy(alpha = 0.06f)) else null
     val resolvedMenuDesc = menuContentDescription ?: stringResource(R.string.dawn_action_menu)
     val menuInteraction = remember { MutableInteractionSource() }
     val menuPressed by menuInteraction.collectIsPressedAsState()
@@ -227,7 +215,7 @@ fun DawnFloatingTopBar(
             .fillMaxWidth()
             .padding(horizontal = DawnSpacing.screenH, vertical = DawnSpacing.sm),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Surface(
             shape = CircleShape,
@@ -235,9 +223,9 @@ fun DawnFloatingTopBar(
             border = hairlineBorder,
             tonalElevation = 0.dp,
             modifier = Modifier
-                .size(36.dp)
+                .size(40.dp)
                 .scale(menuScale)
-                .dawnSoftShadow(elevation = 4.dp, shape = CircleShape, isDark = isDark)
+                .dawnSoftShadow(elevation = 6.dp, shape = CircleShape, isDark = isDark)
                 .clip(CircleShape)
                 .clickable(
                     role = Role.Button,
@@ -252,7 +240,7 @@ fun DawnFloatingTopBar(
                         imageVector = menuIcon,
                         contentDescription = resolvedMenuDesc,
                         tint = DawnPalette.textPrimary(),
-                        modifier = Modifier.size(19.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                 } else {
                     val strokeColor = DawnPalette.textPrimary()
@@ -272,7 +260,7 @@ fun DawnFloatingTopBar(
                         drawLine(
                             color = strokeColor,
                             start = Offset(x = 1.dp.toPx(), y = size.height * 0.68f),
-                            end = Offset(x = size.width * 0.68f, y = size.height * 0.68f),
+                            end = Offset(x = size.width * 0.62f, y = size.height * 0.68f),
                             strokeWidth = strokePx,
                             cap = StrokeCap.Round,
                         )
@@ -289,11 +277,15 @@ fun DawnFloatingTopBar(
                 leadingContent()
             } else {
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
                         text = title,
-                        style = DawnTextStyles.pageTitle.copy(fontSize = 16.sp, lineHeight = 20.sp),
+                        style = DawnTextStyles.pageTitle.copy(
+                            fontSize = 16.sp,
+                            lineHeight = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
                         color = DawnPalette.textPrimary(),
                         maxLines = 1,
                         softWrap = false,
@@ -309,17 +301,17 @@ fun DawnFloatingTopBar(
                         } else {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Folder,
                                     contentDescription = null,
-                                    tint = DawnPalette.textMuted(),
-                                    modifier = Modifier.size(12.dp),
+                                    tint = DawnPalette.textSecondary(),
+                                    modifier = Modifier.size(13.dp),
                                 )
                                 Text(
                                     text = projectLabel,
-                                    style = DawnTextStyles.captionText,
+                                    style = DawnTextStyles.captionText.copy(fontSize = 12.5.sp),
                                     color = DawnPalette.textSecondary(),
                                     maxLines = 1,
                                     softWrap = false,
@@ -339,8 +331,8 @@ fun DawnFloatingTopBar(
                 border = hairlineBorder,
                 tonalElevation = 0.dp,
                 modifier = Modifier
-                    .height(36.dp)
-                    .dawnSoftShadow(elevation = 4.dp, shape = CircleShape, isDark = isDark),
+                    .height(40.dp)
+                    .dawnSoftShadow(elevation = 6.dp, shape = CircleShape, isDark = isDark),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 3.dp),
@@ -353,7 +345,8 @@ fun DawnFloatingTopBar(
 }
 
 /**
- * Clean secondary/sub-page top bar (52dp height) with back/menu button, title, and at most one trailing action.
+ * Clean secondary/top-level page bar with optional floating circular white/dark buttons
+ * matching WorkBuddy mobile (staggered two-bar menu left, centered title, circular action right).
  */
 @Composable
 fun DawnPageTopBar(
@@ -363,22 +356,27 @@ fun DawnPageTopBar(
     navigationContentDescription: String? = null,
     onNavigationClick: (() -> Unit)? = null,
     centered: Boolean = false,
+    floatingControls: Boolean = false,
+    useStaggeredMenuGlyph: Boolean = false,
     leadingContent: (@Composable () -> Unit)? = null,
     trailingAction: (@Composable () -> Unit)? = null,
 ) {
     val resolvedNavDesc = navigationContentDescription ?: stringResource(R.string.dawn_action_back)
+    val isDark = DawnPalette.isDark()
+    val pillBg = DawnPalette.floatingPillBg()
+    val hairlineBorder = if (isDark) BorderStroke(0.5.dp, Color.White.copy(alpha = 0.06f)) else null
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(DawnSpacing.rowMinHeight)
+            .height(56.dp)
             .padding(horizontal = DawnSpacing.screenH),
         contentAlignment = Alignment.Center,
     ) {
         if (centered) {
             Text(
                 text = title,
-                style = DawnTextStyles.pageTitle,
+                style = DawnTextStyles.pageTitle.copy(fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold),
                 color = DawnPalette.textPrimary(),
                 maxLines = 1,
                 softWrap = false,
@@ -391,27 +389,72 @@ fun DawnPageTopBar(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (leadingContent != null) {
                 leadingContent()
-            } else if (onNavigationClick != null && navigationIcon != null) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .clickable(role = Role.Button, onClick = onNavigationClick),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = navigationIcon,
-                        contentDescription = resolvedNavDesc,
-                        tint = DawnPalette.textPrimary(),
-                        modifier = Modifier.size(21.dp),
+            } else if (onNavigationClick != null && (navigationIcon != null || useStaggeredMenuGlyph)) {
+                val navContent: @Composable () -> Unit = {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (useStaggeredMenuGlyph) {
+                            val strokeColor = DawnPalette.textPrimary()
+                            Canvas(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .semantics { contentDescription = resolvedNavDesc },
+                            ) {
+                                val strokePx = 1.9.dp.toPx()
+                                drawLine(
+                                    color = strokeColor,
+                                    start = Offset(x = 1.dp.toPx(), y = size.height * 0.34f),
+                                    end = Offset(x = size.width - 1.dp.toPx(), y = size.height * 0.34f),
+                                    strokeWidth = strokePx,
+                                    cap = StrokeCap.Round,
+                                )
+                                drawLine(
+                                    color = strokeColor,
+                                    start = Offset(x = 1.dp.toPx(), y = size.height * 0.68f),
+                                    end = Offset(x = size.width * 0.62f, y = size.height * 0.68f),
+                                    strokeWidth = strokePx,
+                                    cap = StrokeCap.Round,
+                                )
+                            }
+                        } else if (navigationIcon != null) {
+                            Icon(
+                                imageVector = navigationIcon,
+                                contentDescription = resolvedNavDesc,
+                                tint = DawnPalette.textPrimary(),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+                if (floatingControls) {
+                    Surface(
+                        shape = CircleShape,
+                        color = pillBg,
+                        border = hairlineBorder,
+                        tonalElevation = 0.dp,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .dawnSoftShadow(elevation = 6.dp, shape = CircleShape, isDark = isDark)
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button, onClick = onNavigationClick),
+                        content = navContent,
                     )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button, onClick = onNavigationClick),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        navContent()
+                    }
                 }
             } else if (centered) {
-                Spacer(modifier = Modifier.size(36.dp))
+                Spacer(modifier = Modifier.size(40.dp))
             }
 
             if (!centered) {
@@ -431,7 +474,7 @@ fun DawnPageTopBar(
             if (trailingAction != null) {
                 trailingAction()
             } else if (centered) {
-                Spacer(modifier = Modifier.size(36.dp))
+                Spacer(modifier = Modifier.size(40.dp))
             }
         }
     }
@@ -467,15 +510,11 @@ fun DawnBottomNavBar(
             .fillMaxWidth()
             .background(DawnPalette.bgSurface()),
     ) {
-        HorizontalDivider(
-            thickness = 0.5.dp,
-            color = DawnPalette.subtleDivider(),
-        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .height(56.dp)
+                .height(58.dp)
                 .padding(horizontal = DawnSpacing.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -563,15 +602,29 @@ fun DawnSectionGroup(
                 modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
             )
         }
+        val groupShape = RoundedCornerShape(DawnCorners.groupCard)
+        val isDark = DawnPalette.isDark()
         Surface(
-            shape = RoundedCornerShape(DawnCorners.groupCard),
+            shape = groupShape,
             color = DawnPalette.bgSurface(),
+            border = if (isDark) BorderStroke(0.5.dp, Color.White.copy(alpha = 0.05f)) else null,
             tonalElevation = 0.dp,
             shadowElevation = 0.dp,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .dawnSoftShadow(
+                    elevation = 2.dp,
+                    shape = groupShape,
+                    isDark = isDark,
+                    ambientAlpha = 0.03f,
+                    spotAlpha = 0.04f,
+                )
+                .clip(groupShape),
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(groupShape),
                 content = content,
             )
         }
@@ -596,7 +649,7 @@ fun DawnGroupDivider(
 ) {
     HorizontalDivider(
         thickness = 0.5.dp,
-        color = DawnPalette.subtleDivider(),
+        color = DawnPalette.subtleDivider().copy(alpha = if (DawnPalette.isDark()) 0.6f else 0.55f),
         modifier = modifier.padding(start = startIndent),
     )
 }
@@ -640,7 +693,7 @@ fun DawnListRow(
                 .fillMaxWidth()
                 .heightIn(min = DawnSpacing.rowMinHeight)
                 .then(clickModifier)
-                .padding(horizontal = DawnSpacing.lg, vertical = 10.dp),
+                .padding(horizontal = DawnSpacing.lg, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(DawnSpacing.md),
         ) {
@@ -726,14 +779,14 @@ fun DawnModelChip(
             Icon(
                 imageVector = leadingIcon,
                 contentDescription = null,
-                tint = DawnPalette.textSecondary(),
-                modifier = Modifier.size(15.dp),
+                tint = if (enabled) DawnPalette.textPrimary() else DawnPalette.textMuted(),
+                modifier = Modifier.size(16.dp),
             )
         }
         Text(
             text = label,
             style = DawnTextStyles.controlLabelMedium,
-            color = if (enabled) DawnPalette.textSecondary() else DawnPalette.textMuted(),
+            color = if (enabled) DawnPalette.textPrimary() else DawnPalette.textMuted(),
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
@@ -776,15 +829,15 @@ fun DawnComposerCapsule(
     val canSend = enabled && value.isNotBlank()
     val shape = RoundedCornerShape(DawnCorners.composer)
     val darkBorderColor by animateColorAsState(
-        targetValue = if (focused) DawnPalette.accent().copy(alpha = 0.5f) else DawnPalette.borderHairline(),
+        targetValue = if (focused) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.06f),
         animationSpec = tween(DawnMotion.COLOR_TRANSITION_MS),
         label = "dawn_composer_border",
     )
     val actionInteraction = remember { MutableInteractionSource() }
     val actionPressed by actionInteraction.collectIsPressedAsState()
-    val actionEnabled = isStreaming || canSend
+    val showActionCircle = isStreaming || canSend
     val actionScale by animateFloatAsState(
-        targetValue = if (actionPressed && actionEnabled) DawnMotion.PRESS_SCALE_PRIMARY else 1f,
+        targetValue = if (actionPressed && showActionCircle) DawnMotion.PRESS_SCALE_PRIMARY else 1f,
         animationSpec = DawnMotion.pressScaleSpec(),
         label = "dawn_composer_action_scale",
     )
@@ -801,13 +854,19 @@ fun DawnComposerCapsule(
         tonalElevation = 0.dp,
         modifier = modifier
             .fillMaxWidth()
-            .dawnSoftShadow(elevation = 6.dp, shape = shape, isDark = isDark),
+            .dawnSoftShadow(
+                elevation = 8.dp,
+                shape = shape,
+                isDark = isDark,
+                ambientAlpha = 0.055f,
+                spotAlpha = 0.065f,
+            ),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(start = 18.dp, end = 12.dp, top = 16.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (topSlot != null) {
                 topSlot()
@@ -816,14 +875,13 @@ fun DawnComposerCapsule(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 24.dp)
-                    .padding(horizontal = 2.dp),
+                    .defaultMinSize(minHeight = 24.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
                 if (value.isEmpty()) {
                     Text(
                         text = placeholder,
-                        style = DawnTextStyles.bodyText,
+                        style = DawnTextStyles.bodyText.copy(fontSize = 15.5.sp),
                         color = DawnPalette.textMuted(),
                         maxLines = 1,
                         softWrap = false,
@@ -839,14 +897,19 @@ fun DawnComposerCapsule(
                     interactionSource = interactionSource,
                     keyboardOptions = keyboardOptions,
                     keyboardActions = keyboardActions,
-                    textStyle = DawnTextStyles.bodyText.copy(color = DawnPalette.textPrimary()),
+                    textStyle = DawnTextStyles.bodyText.copy(
+                        fontSize = 15.5.sp,
+                        color = DawnPalette.textPrimary(),
+                    ),
                     cursorBrush = SolidColor(DawnPalette.accent()),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(34.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -860,7 +923,7 @@ fun DawnComposerCapsule(
                 if (onAttachClick != null) {
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(34.dp)
                             .clip(CircleShape)
                             .clickable(
                                 enabled = enabled,
@@ -872,49 +935,55 @@ fun DawnComposerCapsule(
                         Icon(
                             imageVector = Icons.Outlined.Add,
                             contentDescription = attachDesc,
-                            tint = DawnPalette.textPrimary().copy(alpha = if (enabled) 0.85f else 0.4f),
+                            tint = DawnPalette.textPrimary().copy(alpha = if (enabled) 0.9f else 0.4f),
                             modifier = Modifier.size(22.dp),
                         )
                     }
                 }
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .scale(actionScale)
-                        .clip(CircleShape)
-                        .background(
-                            color = if (actionEnabled) circleBg else circleBg.copy(alpha = 0.25f),
-                        )
-                        .clickable(
-                            enabled = actionEnabled,
-                            role = Role.Button,
-                            interactionSource = actionInteraction,
-                            indication = null,
-                            onClick = {
-                                if (isStreaming) {
-                                    onStop?.invoke()
-                                } else {
-                                    onSend()
-                                }
-                            },
-                        ),
-                    contentAlignment = Alignment.Center,
+                AnimatedVisibility(
+                    visible = showActionCircle,
+                    enter = fadeIn(tween(DawnMotion.STATE_MORPH_MS)) +
+                        scaleIn(initialScale = 0.72f, animationSpec = tween(DawnMotion.STATE_MORPH_MS, easing = DawnMotion.SpringOvershoot)),
+                    exit = fadeOut(tween(DawnMotion.EXIT_FADE_MS)) +
+                        scaleOut(targetScale = 0.72f, animationSpec = tween(DawnMotion.EXIT_FADE_MS)),
                 ) {
-                    if (isStreaming) {
-                        Box(
-                            modifier = Modifier
-                                .size(11.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(circleFg)
-                                .semantics { contentDescription = stopDesc },
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.ArrowUpward,
-                            contentDescription = sendDesc,
-                            tint = circleFg,
-                            modifier = Modifier.size(18.dp),
-                        )
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .scale(actionScale)
+                            .clip(CircleShape)
+                            .background(circleBg)
+                            .clickable(
+                                enabled = showActionCircle,
+                                role = Role.Button,
+                                interactionSource = actionInteraction,
+                                indication = null,
+                                onClick = {
+                                    if (isStreaming) {
+                                        onStop?.invoke()
+                                    } else {
+                                        onSend()
+                                    }
+                                },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (isStreaming) {
+                            Box(
+                                modifier = Modifier
+                                    .size(11.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(circleFg)
+                                    .semantics { contentDescription = stopDesc },
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.ArrowUpward,
+                                contentDescription = sendDesc,
+                                tint = circleFg,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -1045,13 +1114,16 @@ fun DawnToolChecklistCard(
 ) {
     if (items.isEmpty()) return
     val shape = RoundedCornerShape(DawnCorners.tile)
+    val isDark = DawnPalette.isDark()
 
     Surface(
         shape = shape,
         color = DawnPalette.bgSurface(),
-        border = BorderStroke(0.75.dp, DawnPalette.borderHairline()),
+        border = if (isDark) BorderStroke(0.5.dp, Color.White.copy(alpha = 0.06f)) else null,
         tonalElevation = 0.dp,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .dawnSoftShadow(elevation = 2.dp, shape = shape, isDark = isDark, ambientAlpha = 0.03f, spotAlpha = 0.04f),
     ) {
         Column(
             modifier = Modifier
@@ -1190,71 +1262,32 @@ enum class DawnFileKind {
 }
 
 /**
- * Restrained neutral file-type badge icon aligned with DawnUI's monochrome surface hierarchy.
+ * Clean bare linear file-type icon — zero square background blocks.
  */
 @Composable
 fun DawnFileBadgeIcon(
     kind: DawnFileKind,
     modifier: Modifier = Modifier,
     label: String? = null,
-    size: Dp = 38.dp,
+    size: Dp = 24.dp,
 ) {
-    val isDark = DawnPalette.isDark()
-    val bgColor = DawnPalette.bgSurfaceSubtle()
-    val borderModifier = if (isDark) {
-        Modifier.border(0.5.dp, DawnPalette.borderHairline(), RoundedCornerShape(10.dp))
-    } else {
-        Modifier
+    val icon = when (kind) {
+        DawnFileKind.CODE -> Icons.Outlined.Code
+        DawnFileKind.IMG -> Icons.Outlined.Image
+        DawnFileKind.SHEET -> Icons.Outlined.TableChart
+        DawnFileKind.ARCHIVE -> Icons.Outlined.FolderZip
+        else -> Icons.Outlined.Description
     }
-
-    val glyphText = label?.trim()?.takeIf { it.isNotEmpty() }?.uppercase()?.take(4)
-        ?: when (kind) {
-            DawnFileKind.PDF -> "PDF"
-            DawnFileKind.MD -> "M"
-            DawnFileKind.DIFF -> "±"
-            else -> null
-        }
-
     Box(
-        modifier = modifier
-            .size(size)
-            .clip(RoundedCornerShape(10.dp))
-            .background(bgColor)
-            .then(borderModifier),
+        modifier = modifier.size(size),
         contentAlignment = Alignment.Center,
     ) {
-        if (glyphText != null && kind in setOf(DawnFileKind.PDF, DawnFileKind.MD, DawnFileKind.DIFF)) {
-            Text(
-                text = glyphText,
-                style = DawnTextStyles.badgeText.copy(
-                    fontSize = when (glyphText.length) {
-                        1 -> 16.sp
-                        2 -> 12.5.sp
-                        3 -> 10.sp
-                        else -> 8.5.sp
-                    },
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.2).sp,
-                ),
-                color = DawnPalette.textPrimary(),
-                maxLines = 1,
-                softWrap = false,
-            )
-        } else {
-            val icon = when (kind) {
-                DawnFileKind.CODE -> Icons.Outlined.Code
-                DawnFileKind.IMG -> Icons.Outlined.Image
-                DawnFileKind.SHEET -> Icons.Outlined.TableChart
-                DawnFileKind.ARCHIVE -> Icons.Outlined.FolderZip
-                else -> Icons.Outlined.Description
-            }
-            Icon(
-                imageVector = icon,
-                contentDescription = glyphText,
-                tint = DawnPalette.textSecondary(),
-                modifier = Modifier.size(size * 0.52f),
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = DawnPalette.textPrimary().copy(alpha = 0.85f),
+            modifier = Modifier.size(size.coerceAtMost(22.dp)),
+        )
     }
 }
 
@@ -1344,7 +1377,8 @@ enum class DawnBadgeTone {
 }
 
 /**
- * Low-saturation borderless status badge capsule.
+ * Clean borderless inline status indicator (optional 6dp dot + text).
+ * Eliminates distracting colored capsule blobs while keeping semantic clarity.
  */
 @Composable
 fun DawnStatusBadge(
@@ -1352,31 +1386,37 @@ fun DawnStatusBadge(
     tone: DawnBadgeTone = DawnBadgeTone.Neutral,
     modifier: Modifier = Modifier,
 ) {
-    val bgColor = when (tone) {
-        DawnBadgeTone.Neutral -> DawnPalette.bgSurfaceSubtle()
-        DawnBadgeTone.Info -> DawnPalette.accentSoft()
-        DawnBadgeTone.Success -> DawnPalette.successSoft()
-        DawnBadgeTone.Warning -> DawnPalette.warningSoft()
-        DawnBadgeTone.Danger -> DawnPalette.dangerSoft()
+    val dotColor: Color? = when (tone) {
+        DawnBadgeTone.Neutral -> null
+        DawnBadgeTone.Info -> DawnPalette.textPrimary().copy(alpha = 0.7f)
+        DawnBadgeTone.Success -> DawnPalette.textPrimary().copy(alpha = 0.85f)
+        DawnBadgeTone.Warning -> DawnPalette.textSecondary()
+        DawnBadgeTone.Danger -> DawnPalette.errorFg().copy(alpha = 0.85f)
     }
     val fgColor = when (tone) {
-        DawnBadgeTone.Neutral -> DawnPalette.textSecondary()
-        DawnBadgeTone.Info -> DawnPalette.accent()
-        DawnBadgeTone.Success -> DawnPalette.success()
-        DawnBadgeTone.Warning -> DawnPalette.warning()
+        DawnBadgeTone.Neutral -> DawnPalette.textMuted()
+        DawnBadgeTone.Info -> DawnPalette.textSecondary()
+        DawnBadgeTone.Success -> DawnPalette.textSecondary()
+        DawnBadgeTone.Warning -> DawnPalette.textSecondary()
         DawnBadgeTone.Danger -> DawnPalette.errorFg()
     }
 
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(DawnCorners.pill))
-            .background(bgColor)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
-        contentAlignment = Alignment.Center,
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
+        if (dotColor != null) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
+            )
+        }
         Text(
             text = text,
-            style = DawnTextStyles.badgeText,
+            style = DawnTextStyles.captionText.copy(fontWeight = FontWeight.Medium),
             color = fgColor,
             maxLines = 1,
             softWrap = false,
@@ -1385,7 +1425,7 @@ fun DawnStatusBadge(
 }
 
 /**
- * Centered airy empty state with balanced vertical rhythm.
+ * Clean airy empty state with bare linear icon (no heavy filled circle blob).
  */
 @Composable
 fun DawnEmptyState(
@@ -1400,22 +1440,14 @@ fun DawnEmptyState(
             .fillMaxWidth()
             .padding(horizontal = 24.dp, vertical = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .background(DawnPalette.bgSurfaceSubtle()),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = DawnPalette.textSecondary(),
-                modifier = Modifier.size(22.dp),
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = DawnPalette.textMuted(),
+            modifier = Modifier.size(28.dp),
+        )
         Text(
             text = title,
             style = DawnTextStyles.heroGreeting,
@@ -1520,8 +1552,9 @@ fun DawnSearchPill(
     val resolvedPlaceholder = placeholder ?: stringResource(R.string.dawn_search_placeholder)
     val clearDesc = stringResource(R.string.dawn_action_clear)
     val isDark = DawnPalette.isDark()
+    val pillShape = RoundedCornerShape(DawnCorners.pill)
     val borderModifier = if (isDark) {
-        Modifier.border(0.5.dp, DawnPalette.borderHairline(), RoundedCornerShape(DawnCorners.pill))
+        Modifier.border(0.5.dp, Color.White.copy(alpha = 0.06f), pillShape)
     } else {
         Modifier
     }
@@ -1529,11 +1562,12 @@ fun DawnSearchPill(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(38.dp)
-            .clip(RoundedCornerShape(DawnCorners.pill))
+            .height(40.dp)
+            .dawnSoftShadow(elevation = 3.dp, shape = pillShape, isDark = isDark, ambientAlpha = 0.03f, spotAlpha = 0.04f)
+            .clip(pillShape)
             .background(DawnPalette.bgSurface())
             .then(borderModifier)
-            .padding(horizontal = 13.dp),
+            .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {

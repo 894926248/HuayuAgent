@@ -196,7 +196,7 @@ fun WorkersScreen(
                     },
                     count = if (activeCount > 0) activeCount else null,
                     isActive = activeCount > 0,
-                    dotColor = if (activeCount > 0) DawnPalette.accent() else DawnPalette.success(),
+                    dotColor = if (activeCount > 0) DawnPalette.textPrimary() else DawnPalette.textMuted(),
                     expanded = barExpanded,
                     onToggle = { barExpanded = !barExpanded },
                     modifier = Modifier.padding(horizontal = DawnSpacing.lg, vertical = DawnSpacing.sm),
@@ -210,7 +210,7 @@ fun WorkersScreen(
                                 Icon(
                                     imageVector = Icons.Outlined.Hub,
                                     contentDescription = null,
-                                    tint = DawnPalette.textSecondary(),
+                                    tint = DawnPalette.textPrimary().copy(alpha = 0.85f),
                                     modifier = Modifier.size(20.dp),
                                 )
                             },
@@ -218,8 +218,7 @@ fun WorkersScreen(
                                 WorkerStateBadge(worker.state)
                             },
                             showChevron = true,
-                            showDivider = index < workers.lastIndex,
-                            dividerStartIndent = 48.dp,
+                            showDivider = false,
                             onClick = { inspectedWorkerId = worker.id },
                         )
                     }
@@ -338,7 +337,7 @@ private fun TimelineRow(
     isLast: Boolean,
 ) {
     val lineColor = DawnPalette.subtleDivider()
-    val dotColor = if (isFirst) DawnPalette.accent() else DawnPalette.textMuted().copy(alpha = 0.55f)
+    val dotColor = if (isFirst) DawnPalette.textPrimary() else DawnPalette.textMuted().copy(alpha = 0.45f)
 
     Row(
         modifier = Modifier

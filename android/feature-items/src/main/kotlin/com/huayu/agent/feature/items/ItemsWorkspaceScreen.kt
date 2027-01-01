@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -53,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -515,7 +517,7 @@ private fun ProjectsTabContent(
                                 Icon(
                                     imageVector = Icons.Outlined.FolderOpen,
                                     contentDescription = null,
-                                    tint = DawnPalette.textSecondary(),
+                                    tint = DawnPalette.textPrimary().copy(alpha = 0.85f),
                                     modifier = Modifier.size(20.dp),
                                 )
                             },
@@ -529,7 +531,7 @@ private fun ProjectsTabContent(
                                             modifier = Modifier
                                                 .size(6.dp)
                                                 .clip(CircleShape)
-                                                .background(DawnPalette.success()),
+                                                .background(DawnPalette.textPrimary().copy(alpha = 0.85f)),
                                         )
                                         Text(
                                             text = stringResource(R.string.items_projects_active),
@@ -544,8 +546,7 @@ private fun ProjectsTabContent(
                                 null
                             },
                             showChevron = true,
-                            showDivider = index < projects.lastIndex,
-                            dividerStartIndent = 48.dp,
+                            showDivider = false,
                             onClick = { onProjectClick(proj) },
                         )
                     }
@@ -638,13 +639,27 @@ private fun TemplatesTabContent(
                 enter = fadeIn(),
                 exit = fadeOut(),
             ) {
+                val noticeShape = RoundedCornerShape(DawnCorners.tile)
+                val isDark = DawnPalette.isDark()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = DawnSpacing.screenH)
-                        .clip(RoundedCornerShape(DawnCorners.tile))
-                        .background(DawnPalette.bgSurfaceSubtle())
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                        .then(
+                            if (isDark) {
+                                Modifier.border(0.5.dp, Color.White.copy(alpha = 0.06f), noticeShape)
+                            } else {
+                                Modifier.shadow(
+                                    elevation = 3.dp,
+                                    shape = noticeShape,
+                                    ambientColor = Color.Black.copy(alpha = 0.03f),
+                                    spotColor = Color.Black.copy(alpha = 0.04f),
+                                )
+                            },
+                        )
+                        .clip(noticeShape)
+                        .background(DawnPalette.bgSurface())
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -652,7 +667,7 @@ private fun TemplatesTabContent(
                         modifier = Modifier
                             .size(6.dp)
                             .clip(CircleShape)
-                            .background(DawnPalette.success()),
+                            .background(DawnPalette.textPrimary().copy(alpha = 0.85f)),
                     )
                     Text(
                         text = stringResource(R.string.items_template_autofill_done),
@@ -711,40 +726,45 @@ private fun TemplateGridCard(
         else -> stringResource(R.string.items_template_status_unverified)
     }
 
+    val cardShape = RoundedCornerShape(DawnCorners.card)
+    val shadowModifier = if (isDark) {
+        Modifier
+    } else {
+        Modifier.shadow(
+            elevation = 3.dp,
+            shape = cardShape,
+            ambientColor = Color.Black.copy(alpha = 0.035f),
+            spotColor = Color.Black.copy(alpha = 0.045f),
+        )
+    }
+
     Surface(
-        shape = RoundedCornerShape(DawnCorners.card),
+        shape = cardShape,
         color = DawnPalette.bgSurface(),
-        border = if (isDark) BorderStroke(0.5.dp, DawnPalette.borderHairline()) else null,
+        border = if (isDark) BorderStroke(0.5.dp, Color.White.copy(alpha = 0.06f)) else null,
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
         modifier = modifier
-            .clip(RoundedCornerShape(DawnCorners.card))
+            .then(shadowModifier)
+            .clip(cardShape)
             .clickable(role = Role.Button, onClick = onClick),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 13.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(visual.containerColor),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = visual.icon,
-                        contentDescription = null,
-                        tint = visual.tint,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
+                Icon(
+                    imageVector = visual.icon,
+                    contentDescription = null,
+                    tint = DawnPalette.textPrimary().copy(alpha = 0.85f),
+                    modifier = Modifier.size(21.dp),
+                )
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(1.dp),
@@ -771,27 +791,26 @@ private fun TemplateGridCard(
             if (desc.isNotBlank()) {
                 Text(
                     text = desc,
-                    style = DawnTextStyles.captionText.copy(lineHeight = 17.sp),
+                    style = DawnTextStyles.captionText.copy(
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        letterSpacing = (-0.1).sp,
+                    ),
                     color = DawnPalette.textSecondary(),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.height(34.dp),
+                    modifier = Modifier.heightIn(min = 32.dp),
                 )
             }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TinyGrayTag(
-                    text = statusTag,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                TinyGrayTag(
-                    text = slot.contextWindow ?: categoryShortLabel(slot.category),
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-            }
+            Text(
+                text = "$statusTag · ${slot.contextWindow ?: categoryShortLabel(slot.category)}",
+                style = DawnTextStyles.microLabel.copy(fontSize = 11.sp),
+                color = DawnPalette.textMuted(),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -902,7 +921,7 @@ private fun TasksTabContent(
                                     Icons.Outlined.CheckBoxOutlineBlank
                                 },
                                 contentDescription = null,
-                                tint = if (todo.done) DawnPalette.success() else DawnPalette.textMuted(),
+                                tint = if (todo.done) DawnPalette.textPrimary().copy(alpha = 0.85f) else DawnPalette.textMuted(),
                                 modifier = Modifier.size(19.dp),
                             )
                             Column(
@@ -930,7 +949,7 @@ private fun TasksTabContent(
                             }
                         }
                         if (index < task.todos.lastIndex) {
-                            DawnGroupDivider(startIndent = 47.dp)
+                            Spacer(modifier = Modifier.height(2.dp))
                         }
                     }
 
@@ -1109,7 +1128,7 @@ private fun NeedsYouDecisionCard(
                             .fillMaxWidth()
                             .padding(horizontal = 8.dp, vertical = 2.dp)
                             .clip(RoundedCornerShape(DawnCorners.control))
-                            .background(if (checked) DawnPalette.bgSurfaceSubtle() else Color.Transparent)
+                            .background(if (checked) DawnPalette.bgSurfaceSubtle().copy(alpha = 0.7f) else Color.Transparent)
                             .clickable(
                                 role = if (q.multiSelect) Role.Checkbox else Role.RadioButton,
                             ) {
@@ -1148,7 +1167,7 @@ private fun NeedsYouDecisionCard(
                         }
                     }
                     if (!checked && optIndex < q.options.lastIndex) {
-                        DawnGroupDivider(startIndent = 46.dp)
+                        Spacer(modifier = Modifier.height(2.dp))
                     }
                 }
             }
@@ -1210,15 +1229,33 @@ private fun SoftActionPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isDark = DawnPalette.isDark()
     val shape = RoundedCornerShape(DawnCorners.pill)
+    val shadowModifier = if (isDark) {
+        Modifier
+    } else {
+        Modifier.shadow(
+            elevation = 3.dp,
+            shape = shape,
+            ambientColor = Color.Black.copy(alpha = 0.04f),
+            spotColor = Color.Black.copy(alpha = 0.055f),
+        )
+    }
+    val borderModifier = if (isDark) {
+        Modifier.border(0.5.dp, Color.White.copy(alpha = 0.06f), shape)
+    } else {
+        Modifier
+    }
+
     Row(
         modifier = modifier
-            .height(32.dp)
+            .height(34.dp)
+            .then(shadowModifier)
             .clip(shape)
-            .background(DawnPalette.bgSurface())
-            .border(0.5.dp, DawnPalette.borderHairline(), shape)
+            .background(DawnPalette.floatingPillBg())
+            .then(borderModifier)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
@@ -1226,7 +1263,7 @@ private fun SoftActionPill(
             imageVector = icon,
             contentDescription = null,
             tint = DawnPalette.textPrimary(),
-            modifier = Modifier.size(14.dp),
+            modifier = Modifier.size(15.dp),
         )
         Text(
             text = text,
@@ -1234,29 +1271,6 @@ private fun SoftActionPill(
             color = DawnPalette.textPrimary(),
             maxLines = 1,
             softWrap = false,
-        )
-    }
-}
-
-@Composable
-private fun TinyGrayTag(
-    text: String,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(DawnPalette.bgSurfaceSubtle())
-            .padding(horizontal = 7.dp, vertical = 3.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = text,
-            style = DawnTextStyles.microLabel,
-            color = DawnPalette.textSecondary(),
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -1269,8 +1283,8 @@ private data class TemplateVisual(
 
 @Composable
 private fun templateVisual(slotId: String): TemplateVisual {
-    val neutralTint = DawnPalette.textSecondary()
-    val neutralContainer = DawnPalette.bgSurfaceSubtle()
+    val neutralTint = DawnPalette.textPrimary().copy(alpha = 0.85f)
+    val neutralContainer = Color.Transparent
     val icon = when (slotId) {
         "planner" -> Icons.Outlined.Architecture
         "coder" -> Icons.Outlined.Code

@@ -601,7 +601,7 @@ fun SettingsScreen(
                         )
                     },
                     showChevron = true,
-                    showDivider = true,
+                    showDivider = false,
                     dividerStartIndent = 48.dp,
                     onClick = { activeSheet = SettingsSheetRoute.Language },
                 )
@@ -632,12 +632,12 @@ fun SettingsScreen(
                                     R.string.app_storage_missing_badge
                                 },
                             ),
-                            dotColor = if (storageGranted) DawnPalette.success() else DawnPalette.warning(),
+                            dotColor = if (storageGranted) DawnPalette.textPrimary().copy(alpha = 0.85f) else DawnPalette.textMuted(),
                             muted = false,
                         )
                     },
                     showChevron = true,
-                    showDivider = true,
+                    showDivider = false,
                     dividerStartIndent = 48.dp,
                     onClick = {
                         launchAllFilesAccessSettings(context)
@@ -656,12 +656,12 @@ fun SettingsScreen(
                                     R.string.app_hyruntime_entry_pending
                                 },
                             ),
-                            dotColor = if (hyRuntimeInstalled) DawnPalette.success() else null,
+                            dotColor = if (hyRuntimeInstalled) DawnPalette.textPrimary().copy(alpha = 0.85f) else null,
                             muted = !hyRuntimeInstalled,
                         )
                     },
                     showChevron = true,
-                    showDivider = true,
+                    showDivider = false,
                     dividerStartIndent = 48.dp,
                     onClick = onOpenHyRuntimeSheet,
                 )
@@ -677,12 +677,12 @@ fun SettingsScreen(
                                     R.string.app_hyzuku_status_inactive
                                 },
                             ),
-                            dotColor = if (privilegeReady) DawnPalette.success() else null,
+                            dotColor = if (privilegeReady) DawnPalette.textPrimary().copy(alpha = 0.85f) else null,
                             muted = !privilegeReady,
                         )
                     },
                     showChevron = true,
-                    showDivider = true,
+                    showDivider = false,
                     dividerStartIndent = 48.dp,
                     onClick = { activeSheet = SettingsSheetRoute.Privilege },
                 )
@@ -710,7 +710,7 @@ fun SettingsScreen(
                         }
                     },
                     showChevron = true,
-                    showDivider = true,
+                    showDivider = false,
                     dividerStartIndent = 48.dp,
                     onClick = { activeSheet = SettingsSheetRoute.CliHub },
                 )
@@ -724,7 +724,7 @@ fun SettingsScreen(
                         )
                     },
                     showChevron = true,
-                    showDivider = true,
+                    showDivider = false,
                     dividerStartIndent = 48.dp,
                     onClick = { activeSheet = SettingsSheetRoute.Accounts },
                 )
@@ -751,7 +751,7 @@ fun SettingsScreen(
                         )
                     },
                     showChevron = true,
-                    showDivider = true,
+                    showDivider = false,
                     dividerStartIndent = 48.dp,
                     onClick = { activeSheet = SettingsSheetRoute.Updates },
                 )
@@ -767,7 +767,7 @@ fun SettingsScreen(
                         if (debugUnlocked) {
                             SettingsStatusText(
                                 text = stringResource(R.string.app_debug_status_unlocked),
-                                dotColor = DawnPalette.success(),
+                                dotColor = DawnPalette.textPrimary().copy(alpha = 0.85f),
                                 muted = false,
                             )
                         } else {
@@ -867,7 +867,7 @@ private fun SettingsRowIcon(icon: ImageVector) {
     Icon(
         imageVector = icon,
         contentDescription = null,
-        tint = DawnPalette.textSecondary(),
+        tint = DawnPalette.textPrimary().copy(alpha = 0.85f),
         modifier = Modifier.size(20.dp),
     )
 }

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.Bundle
 import android.os.LocaleList
 import androidx.activity.ComponentActivity
@@ -35,6 +36,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -44,6 +46,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.PersonOutline
@@ -201,7 +204,12 @@ class MainActivity : ComponentActivity() {
                         },
                     )
                     val applySystemBars = {
-                        val controller = WindowCompat.getInsetsController(window, view)
+                        WindowCompat.setDecorFitsSystemWindows(window, false)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            window.isStatusBarContrastEnforced = false
+                            window.isNavigationBarContrastEnforced = false
+                        }
+                        val controller = WindowCompat.getInsetsController(window, window.decorView)
                         controller.isAppearanceLightStatusBars = !darkTheme
                         controller.isAppearanceLightNavigationBars = !darkTheme
                     }
@@ -270,6 +278,7 @@ private fun HuayuAgentShell(
     var activeProjectId by remember { mutableStateOf<String?>("proj_huayu") }
     var showingBrowser by remember { mutableStateOf(false) }
     var chatSessionNonce by remember { mutableIntStateOf(0) }
+    var automationCreateNonce by remember { mutableIntStateOf(0) }
 
     fun navigateTo(route: AppRoute) {
         if (route.isPrimaryTab) {
@@ -413,68 +422,78 @@ private fun HuayuAgentShell(
             // Single unified top bar per route — zero duplicate headers
             when (currentRoute) {
                 AppRoute.Chat -> DawnFloatingTopBar(
-                    title = stringResource(R.string.app_nav_chat),
+                    title = stringResource(R.string.app_name),
+                    projectLabel = activeProjectLabel,
+                    onProjectClick = { navigateTo(AppRoute.Projects) },
                     onMenuClick = { scope.launch { drawerState.open() } },
                     menuContentDescription = stringResource(R.string.app_action_open_drawer),
-                    leadingContent = {
-                        DawnProjectPill(
-                            label = activeProjectLabel,
-                            onClick = { navigateTo(AppRoute.Projects) },
-                            compact = false,
-                        )
-                    },
                     trailingActions = {
-                        DawnTopBarIconSlot(
-                            icon = Icons.Outlined.AddComment,
-                            contentDescription = stringResource(R.string.app_action_new_chat),
-                            tint = DawnPalette.textPrimary(),
-                            onClick = ::startNewChat,
-                        )
-                        DawnTopBarActionDivider()
-                        DawnTopBarIconSlot(
-                            icon = Icons.Outlined.FolderOpen,
-                            contentDescription = stringResource(R.string.app_action_all_artifacts),
-                            tint = DawnPalette.textPrimary(),
-                            onClick = { navigateTo(AppRoute.Artifacts) },
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .clickable(role = Role.Button, onClick = ::startNewChat),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = stringResource(R.string.app_action_new_chat),
+                                tint = DawnPalette.textPrimary(),
+                                modifier = Modifier.size(21.dp),
+                            )
+                        }
+                    },
+                )
+
+                AppRoute.Automations -> DawnPageTopBar(
+                    title = stringResource(currentRoute.labelResId),
+                    centered = true,
+                    floatingControls = true,
+                    useStaggeredMenuGlyph = true,
+                    navigationContentDescription = stringResource(R.string.app_action_open_drawer),
+                    onNavigationClick = { scope.launch { drawerState.open() } },
+                    trailingAction = {
+                        FloatingCircleActionButton(
+                            icon = Icons.Outlined.Add,
+                            contentDescription = stringResource(R.string.app_nav_automations),
+                            darkTheme = darkTheme,
+                            onClick = { automationCreateNonce++ },
                         )
                     },
                 )
 
-                AppRoute.Automations,
                 AppRoute.Artifacts,
                 AppRoute.Me,
                 -> DawnPageTopBar(
                     title = stringResource(currentRoute.labelResId),
-                    navigationIcon = Icons.Outlined.Menu,
+                    centered = true,
+                    floatingControls = true,
+                    useStaggeredMenuGlyph = true,
                     navigationContentDescription = stringResource(R.string.app_action_open_drawer),
                     onNavigationClick = { scope.launch { drawerState.open() } },
                 )
 
                 AppRoute.Projects -> DawnPageTopBar(
                     title = stringResource(R.string.app_nav_projects),
+                    centered = true,
+                    floatingControls = true,
                     navigationIcon = Icons.AutoMirrored.Outlined.ArrowBack,
                     navigationContentDescription = stringResource(R.string.app_action_back),
                     onNavigationClick = { currentRoute = lastPrimaryTab },
                     trailingAction = {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .clickable(role = Role.Button) { showHyRuntimeSheet = true },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.CloudDownload,
-                                contentDescription = stringResource(R.string.app_settings_row_runtime),
-                                tint = DawnPalette.textSecondary(),
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
+                        FloatingCircleActionButton(
+                            icon = Icons.Outlined.CloudDownload,
+                            contentDescription = stringResource(R.string.app_settings_row_runtime),
+                            darkTheme = darkTheme,
+                            onClick = { showHyRuntimeSheet = true },
+                        )
                     },
                 )
 
                 AppRoute.Workers -> DawnPageTopBar(
                     title = stringResource(R.string.app_nav_workers),
+                    centered = true,
+                    floatingControls = true,
                     navigationIcon = Icons.AutoMirrored.Outlined.ArrowBack,
                     navigationContentDescription = stringResource(R.string.app_action_back),
                     onNavigationClick = { currentRoute = lastPrimaryTab },
@@ -511,6 +530,7 @@ private fun HuayuAgentShell(
 
                     AppRoute.Automations -> AutomationsScreen(
                         rpcClient = app.rpcClient,
+                        createRequestNonce = automationCreateNonce,
                         modifier = Modifier.fillMaxSize(),
                     )
 
@@ -555,6 +575,40 @@ private fun HuayuAgentShell(
 }
 
 @Composable
+private fun FloatingCircleActionButton(
+    icon: ImageVector,
+    contentDescription: String,
+    darkTheme: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = CircleShape,
+        color = DawnPalette.floatingPillBg(),
+        border = if (darkTheme) androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.06f)) else null,
+        tonalElevation = 0.dp,
+        modifier = Modifier
+            .size(40.dp)
+            .shadow(
+                elevation = if (darkTheme) 0.dp else 6.dp,
+                shape = CircleShape,
+                ambientColor = Color.Black.copy(alpha = 0.055f),
+                spotColor = Color.Black.copy(alpha = 0.07f),
+            )
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = DawnPalette.textPrimary(),
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun AppDrawerContent(
     activeProjectLabel: String,
     darkTheme: Boolean,
@@ -563,129 +617,167 @@ private fun AppDrawerContent(
     onOpenWorkers: () -> Unit,
     onToggleTheme: () -> Unit,
 ) {
+    val drawerWidth = (LocalConfiguration.current.screenWidthDp * 0.82f).dp
+    val pillShape = RoundedCornerShape(DawnCorners.pill)
+
     ModalDrawerSheet(
-        drawerContainerColor = DawnPalette.bgSurface(),
+        drawerContainerColor = DawnPalette.bgCanvas(),
         drawerTonalElevation = 0.dp,
         modifier = Modifier
-            .width(292.dp)
+            .width(drawerWidth)
             .fillMaxHeight(),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding(),
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp, vertical = 14.dp),
         ) {
-            Column(
+            // Bare top project switcher (`项目 ⌄`)
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(DawnCorners.chip))
+                    .clickable(role = Role.Button, onClick = onOpenProjects)
+                    .padding(horizontal = 2.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = activeProjectLabel,
+                    style = DawnTextStyles.pageTitle.copy(fontWeight = FontWeight.SemiBold),
+                    color = DawnPalette.textPrimary(),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Icon(
+                    imageVector = Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = DawnPalette.textSecondary(),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Full-width white floating pill `新建对话`
+            Surface(
+                shape = pillShape,
+                color = DawnPalette.bgSurface(),
+                border = if (darkTheme) androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.06f)) else null,
+                tonalElevation = 0.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                    .height(48.dp)
+                    .shadow(
+                        elevation = if (darkTheme) 0.dp else 4.dp,
+                        shape = pillShape,
+                        ambientColor = Color.Black.copy(alpha = 0.04f),
+                        spotColor = Color.Black.copy(alpha = 0.05f),
+                    )
+                    .clip(pillShape)
+                    .clickable(role = Role.Button, onClick = onNewChat),
             ) {
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(46.dp)
-                        .clip(RoundedCornerShape(DawnCorners.tile))
-                        .background(DawnPalette.bgSurfaceSubtle())
-                        .clickable(role = Role.Button, onClick = onNewChat)
-                        .padding(horizontal = 14.dp),
+                        .fillMaxSize()
+                        .padding(horizontal = 18.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.AddComment,
+                        imageVector = Icons.Outlined.Add,
                         contentDescription = null,
                         tint = DawnPalette.textPrimary(),
                         modifier = Modifier.size(19.dp),
                     )
                     Text(
                         text = stringResource(R.string.app_drawer_new_chat),
-                        style = DawnTextStyles.rowTitle.copy(fontWeight = FontWeight.SemiBold),
+                        style = DawnTextStyles.rowTitle.copy(fontWeight = FontWeight.Medium),
                         color = DawnPalette.textPrimary(),
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                val drawerProjectsTitle = stringResource(R.string.app_drawer_projects)
-                val drawerProjectsSubtitle = if (activeProjectLabel == drawerProjectsTitle) {
-                    stringResource(R.string.app_drawer_projects_subtitle_default)
-                } else {
-                    activeProjectLabel
-                }
-
-                DawnListRow(
-                    title = drawerProjectsTitle,
-                    subtitle = drawerProjectsSubtitle,
-                    leading = {
-                        Icon(
-                            imageVector = Icons.Outlined.Folder,
-                            contentDescription = null,
-                            tint = DawnPalette.textSecondary(),
-                            modifier = Modifier.size(20.dp),
-                        )
-                    },
-                    showChevron = true,
-                    onClick = onOpenProjects,
-                )
-
-                DawnListRow(
-                    title = stringResource(R.string.app_drawer_agents),
-                    leading = {
-                        Icon(
-                            imageVector = Icons.Outlined.Hub,
-                            contentDescription = null,
-                            tint = DawnPalette.textSecondary(),
-                            modifier = Modifier.size(20.dp),
-                        )
-                    },
-                    showChevron = true,
-                    onClick = onOpenWorkers,
-                )
             }
 
-            DawnGroupDivider(startIndent = 16.dp)
+            Spacer(modifier = Modifier.height(12.dp))
 
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.app_drawer_history_today),
-                    style = DawnTextStyles.sectionHeader,
-                    color = DawnPalette.textMuted(),
-                    maxLines = 1,
-                    softWrap = false,
-                )
-                Text(
-                    text = stringResource(R.string.app_drawer_history_empty),
-                    style = DawnTextStyles.captionText,
-                    color = DawnPalette.textSecondary(),
-                )
-            }
-
-            DawnGroupDivider(startIndent = 0.dp)
-
+            // Bare navigation entry for subagents (no icon box, no divider)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .clip(RoundedCornerShape(DawnCorners.control))
+                    .clickable(role = Role.Button, onClick = onOpenWorkers)
+                    .padding(horizontal = 4.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                DawnIconBadge(
-                    icon = Icons.Outlined.AutoAwesome,
-                    tint = DawnPalette.textSecondary(),
-                    containerColor = DawnPalette.bgSurfaceSubtle(),
-                    cornerRadius = DawnCorners.chip,
+                Icon(
+                    imageVector = Icons.Outlined.Hub,
+                    contentDescription = null,
+                    tint = DawnPalette.textPrimary().copy(alpha = 0.85f),
+                    modifier = Modifier.size(19.dp),
                 )
+                Text(
+                    text = stringResource(R.string.app_drawer_agents),
+                    style = DawnTextStyles.rowTitle,
+                    color = DawnPalette.textPrimary(),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            // Bare `最近 ⌄` + plain text history rows (zero icons, zero cards, zero dividers)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.app_drawer_history_today),
+                        style = DawnTextStyles.sectionHeader,
+                        color = DawnPalette.textSecondary(),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Icon(
+                        imageVector = Icons.Outlined.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = DawnPalette.textMuted(),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.app_drawer_history_empty),
+                    style = DawnTextStyles.body,
+                    color = DawnPalette.textMuted(),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                )
+            }
+
+            // Clean dividerless footer
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 Text(
                     text = stringResource(R.string.app_name),
                     style = DawnTextStyles.rowTitle.copy(fontWeight = FontWeight.SemiBold),
@@ -699,7 +791,6 @@ private fun AppDrawerContent(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(DawnPalette.bgSurfaceSubtle())
                         .clickable(role = Role.Button, onClick = onToggleTheme),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -707,7 +798,7 @@ private fun AppDrawerContent(
                         imageVector = if (darkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
                         contentDescription = stringResource(R.string.app_action_theme),
                         tint = DawnPalette.textPrimary(),
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(19.dp),
                     )
                 }
             }

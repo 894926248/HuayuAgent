@@ -5,7 +5,7 @@
     <string name="chat_quick_prompt_review">检查近期改动</string>
     <string name="chat_quick_prompt_status">查看进行中任务</string>
     <string name="chat_quick_prompt_docs">整理当前文档</string>
-    <string name="chat_composer_placeholder">发送消息或描述你的任务…</string>
+    <string name="chat_composer_placeholder">发消息…</string>
     <string name="chat_composer_streaming_placeholder">正在回复中…</string>
     <string name="chat_model_auto">Auto</string>
     <string name="chat_action_remove_attachment">移除附件</string>

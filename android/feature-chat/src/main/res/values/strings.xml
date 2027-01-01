@@ -5,7 +5,7 @@
     <string name="chat_quick_prompt_review">Review recent changes</string>
     <string name="chat_quick_prompt_status">View active tasks</string>
     <string name="chat_quick_prompt_docs">Organize current docs</string>
-    <string name="chat_composer_placeholder">Send a message or describe your task…</string>
+    <string name="chat_composer_placeholder">Message…</string>
     <string name="chat_composer_streaming_placeholder">Replying…</string>
     <string name="chat_model_auto">Auto</string>
     <string name="chat_action_remove_attachment">Remove attachment</string>

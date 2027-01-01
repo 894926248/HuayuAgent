@@ -41,6 +41,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -152,6 +153,7 @@ private val HourMinuteFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern
 @Composable
 fun AutomationsScreen(
     rpcClient: CoreRpcClient? = null,
+    createRequestNonce: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -181,6 +183,12 @@ fun AutomationsScreen(
     var showCreateSheet by remember { mutableStateOf(false) }
     var selectedRuleId by remember { mutableStateOf<String?>(null) }
     var runState by remember { mutableStateOf<DawnButtonState>(DawnButtonState.Idle) }
+
+    LaunchedEffect(createRequestNonce) {
+        if (createRequestNonce > 0) {
+            showCreateSheet = true
+        }
+    }
 
     val activeRules = remember(rules) { rules.filter { it.enabled } }
     val pausedRules = remember(rules) { rules.filterNot { it.enabled } }
@@ -230,17 +238,17 @@ fun AutomationsScreen(
                     start = DawnSpacing.screenH,
                     end = DawnSpacing.screenH,
                     top = DawnSpacing.md,
-                    bottom = 96.dp,
+                    bottom = DawnSpacing.xl,
                 ),
                 verticalArrangement = Arrangement.spacedBy(DawnSpacing.lg),
             ) {
                 if (activeRules.isNotEmpty()) {
                     item(key = "section_active") {
                         DawnSectionGroup(header = stringResource(R.string.auto_section_active)) {
-                            activeRules.forEachIndexed { index, rule ->
+                            activeRules.forEach { rule ->
                                 AutomationRuleRow(
                                     rule = rule,
-                                    showDivider = index < activeRules.lastIndex,
+                                    showDivider = false,
                                     onToggle = { enabled -> toggleRule(rule, enabled) },
                                     onClick = {
                                         runState = DawnButtonState.Idle
@@ -254,10 +262,10 @@ fun AutomationsScreen(
                 if (pausedRules.isNotEmpty()) {
                     item(key = "section_paused") {
                         DawnSectionGroup(header = stringResource(R.string.auto_section_paused)) {
-                            pausedRules.forEachIndexed { index, rule ->
+                            pausedRules.forEach { rule ->
                                 AutomationRuleRow(
                                     rule = rule,
-                                    showDivider = index < pausedRules.lastIndex,
+                                    showDivider = false,
                                     onToggle = { enabled -> toggleRule(rule, enabled) },
                                     onClick = {
                                         runState = DawnButtonState.Idle
@@ -270,14 +278,6 @@ fun AutomationsScreen(
                 }
             }
         }
-
-        DawnFloatingAddButton(
-            contentDescription = stringResource(R.string.auto_fab_desc),
-            onClick = { showCreateSheet = true },
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 20.dp, bottom = 20.dp),
-        )
     }
 
     if (showCreateSheet) {
@@ -364,7 +364,7 @@ private fun AutomationRuleRow(
             Icon(
                 imageVector = triggerIcon(rule.triggerKind),
                 contentDescription = null,
-                tint = if (rule.enabled) DawnPalette.textSecondary() else DawnPalette.textMuted(),
+                tint = if (rule.enabled) DawnPalette.textPrimary().copy(alpha = 0.85f) else DawnPalette.textMuted(),
                 modifier = Modifier.size(20.dp),
             )
         },
@@ -376,61 +376,6 @@ private fun AutomationRuleRow(
             )
         },
     )
-}
-
-@Composable
-private fun DawnFloatingAddButton(
-    contentDescription: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val isDark = DawnPalette.isDark()
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) DawnMotion.PRESS_SCALE_PRIMARY else 1f,
-        animationSpec = DawnMotion.pressScaleSpec(),
-        label = "auto_fab_scale",
-    )
-
-    val shadowModifier = if (isDark) {
-        Modifier
-    } else {
-        Modifier.shadow(
-            elevation = 6.dp,
-            shape = CircleShape,
-            ambientColor = Color.Black.copy(alpha = 0.14f),
-            spotColor = Color.Black.copy(alpha = 0.20f),
-        )
-    }
-
-    Surface(
-        shape = CircleShape,
-        color = DawnPalette.actionCircleBg(),
-        border = null,
-        tonalElevation = 0.dp,
-        modifier = modifier
-            .size(56.dp)
-            .scale(scale)
-            .then(shadowModifier)
-            .clip(CircleShape)
-            .semantics { this.contentDescription = contentDescription }
-            .clickable(
-                role = Role.Button,
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick,
-            ),
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = Icons.Rounded.Add,
-                contentDescription = null,
-                tint = DawnPalette.actionCircleFg(),
-                modifier = Modifier.size(26.dp),
-            )
-        }
-    }
 }
 
 @Composable
@@ -472,6 +417,12 @@ private fun DawnPillSwitch(
             modifier = Modifier
                 .offset(x = thumbOffset)
                 .size(22.dp)
+                .shadow(
+                    elevation = 1.5.dp,
+                    shape = CircleShape,
+                    ambientColor = Color.Black.copy(alpha = 0.08f),
+                    spotColor = Color.Black.copy(alpha = 0.12f),
+                )
                 .clip(CircleShape)
                 .background(thumbColor),
         )
@@ -765,17 +716,17 @@ private fun AutomationDetailSheet(
                 DawnListRow(
                     title = stringResource(R.string.auto_schedule_label),
                     subtitle = scheduleSummary,
-                    showDivider = true,
+                    showDivider = false,
                 )
                 DawnListRow(
                     title = stringResource(R.string.auto_next_run_label),
                     subtitle = nextRunLabel,
-                    showDivider = true,
+                    showDivider = false,
                 )
                 DawnListRow(
                     title = stringResource(R.string.auto_history_label),
                     subtitle = rule.lastRunLabel ?: idleLabel,
-                    showDivider = rule.payload.isNotBlank(),
+                    showDivider = false,
                 )
                 if (rule.payload.isNotBlank()) {
                     DawnListRow(

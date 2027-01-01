@@ -296,7 +296,7 @@ fun ArtifactsScreen(
 
         if (!bannerMsg.isNullOrBlank()) {
             Surface(
-                color = DawnPalette.successSoft(),
+                color = DawnPalette.bgSurface(),
                 shape = RoundedCornerShape(DawnCorners.banner),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -309,14 +309,20 @@ fun ArtifactsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(DawnPalette.textPrimary().copy(alpha = 0.85f)),
+                    )
                     Text(
                         text = bannerMsg.orEmpty(),
                         style = DawnTextStyles.inlineBanner,
-                        color = DawnPalette.success(),
+                        color = DawnPalette.textSecondary(),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
@@ -331,7 +337,7 @@ fun ArtifactsScreen(
                         Icon(
                             imageVector = Icons.Outlined.Close,
                             contentDescription = stringResource(R.string.artifacts_action_dismiss),
-                            tint = DawnPalette.success(),
+                            tint = DawnPalette.textMuted(),
                             modifier = Modifier.size(16.dp),
                         )
                     }
@@ -389,7 +395,7 @@ fun ArtifactsScreen(
             ) {
                 item(key = "artifacts_group") {
                     DawnSectionGroup {
-                        filtered.forEachIndexed { index, art ->
+                        filtered.forEach { art ->
                             ArtifactLibraryRow(
                                 item = art,
                                 metaText = stringResource(
@@ -402,9 +408,6 @@ fun ArtifactsScreen(
                                 onExport = { triggerExport(art) },
                                 onDelete = { pendingDelete = art },
                             )
-                            if (index < filtered.lastIndex) {
-                                DawnGroupDivider(startIndent = 68.dp)
-                            }
                         }
                     }
                 }
@@ -474,13 +477,13 @@ private fun ArtifactLibraryRow(
             .fillMaxWidth()
             .heightIn(min = 64.dp)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = DawnSpacing.screenH, vertical = 12.dp),
+            .padding(horizontal = DawnSpacing.screenH, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         DawnFileBadgeIcon(
             kind = item.kind.toDawnFileKind(),
-            size = 40.dp,
+            size = 22.dp,
         )
 
         Column(
