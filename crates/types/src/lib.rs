@@ -207,7 +207,7 @@ error_codes! {
 pub struct ProblemDetails {
     #[serde(rename = "type")]
     type_uri: String,
-    title: &'static str,
+    title: String,
     status: u16,
     code: ErrorCode,
     detail: String,
@@ -241,7 +241,7 @@ impl ProblemDetails {
     pub fn new(code: ErrorCode) -> Self {
         Self {
             type_uri: format!("urn:huayu-agent:problem:{}", code.as_str()),
-            title: code.as_str(),
+            title: code.as_str().to_owned(),
             status: code.status(),
             code,
             detail: code.to_string(),

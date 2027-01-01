@@ -25,7 +25,11 @@
 
 [workspace]
 resolver = "3"
-members = []
+members = [
+    "crates/types",
+    "crates/events",
+    "crates/ports",
+]
 
 [workspace.package]
 version = "0.1.0"
