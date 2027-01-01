@@ -214,13 +214,7 @@ impl Store {
         }
         done.file.rewind().map_err(io_error("rewind_upload"))?;
         let stage = tempfile::tempdir_in(base).map_err(io_error("create_stage"))?;
-        unpack(done.file.as_file(), stage.path()).map_err(|e| match e.kind() {
-            io::ErrorKind::PermissionDenied
-            | io::ErrorKind::ReadOnlyFilesystem
-            | io::ErrorKind::StorageFull
-            | io::ErrorKind::QuotaExceeded => io_error("unpack")(e),
-            _ => PutError::Protocol("ROOTFS_EXTRACTION_FAILED"),
-        })?;
+        unpack(done.file.as_file(), stage.path())?;
         File::create_new(stage.path().join(MARKER))
             .and_then(|mut f| f.write_all(done.sha.as_bytes()))
             .map_err(io_error("marker"))?;
@@ -293,73 +287,113 @@ fn links_remain_inside_root() {
     }
 }
 
-fn unpack(file: &File, stage: &Path) -> io::Result<()> {
-    let invalid = io::ErrorKind::InvalidData;
-    let mut tar = tar::Archive::new(GzDecoder::new(file).take(tree_budget()?));
+fn seed_resolver(
+    stage: &Path,
+    read_config: impl FnOnce() -> io::Result<Vec<u8>>,
+) -> io::Result<()> {
+    let resolver = stage.join("etc/resolv.conf");
+    if resolver.try_exists()? {
+        return Ok(());
+    }
+    fs::create_dir_all(stage.join("etc"))?;
+    // The guest OS resolver is optional and may be inaccessible to the payload.
+    // Only source reads are optional; never suppress failures writing the staged tree.
+    let config = read_config().unwrap_or_else(|_| b"nameserver 127.0.0.1\n".to_vec());
+    File::create_new(resolver)?.write_all(&config)
+}
+
+#[test]
+fn resolver_falls_back_on_denied_read_and_preserves_existing_config() {
+    let stage = tempfile::tempdir().unwrap();
+    let resolver = stage.path().join("etc/resolv.conf");
+    seed_resolver(stage.path(), || Err(io::ErrorKind::PermissionDenied.into())).unwrap();
+    assert_eq!(fs::read(&resolver).unwrap(), b"nameserver 127.0.0.1\n");
+    fs::write(&resolver, b"custom").unwrap();
+    seed_resolver(stage.path(), || {
+        panic!("existing resolver must not be replaced")
+    })
+    .unwrap();
+    assert_eq!(fs::read(resolver).unwrap(), b"custom");
+}
+
+fn unpack(file: &File, stage: &Path) -> Result<(), PutError> {
+    let invalid = || PutError::Protocol("ROOTFS_EXTRACTION_FAILED");
+    let archive = |e: io::Error| match e.kind() {
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
+            PutError::Storage("unpack_file", e.kind())
+        }
+        _ => invalid(),
+    };
+    let storage = |step: &'static str| move |e: io::Error| PutError::Storage(step, e.kind());
+    let mut tar = tar::Archive::new(
+        GzDecoder::new(file).take(tree_budget().map_err(storage("tree_budget"))?),
+    );
     let mut links = Vec::new();
     let mut files = 0;
     // Same entry ceiling as the host HyRuntimeArchiveExtractor. Raw entries
     // disallow extension records allocating unbounded names or sparse files.
-    for (index, item) in tar.entries()?.raw(true).enumerate() {
-        let mut entry = item?;
-        let path = entry.path()?.into_owned();
+    for (index, item) in tar.entries().map_err(archive)?.raw(true).enumerate() {
+        let mut entry = item.map_err(archive)?;
+        let path = entry.path().map_err(archive)?.into_owned();
         if index >= 65536
             || path
                 .components()
                 .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
         {
-            return Err(invalid.into());
+            return Err(invalid());
         }
         let dest = stage.join(&path);
         let kind = entry.header().entry_type();
         if kind.is_dir() {
-            fs::create_dir_all(dest)?;
+            fs::create_dir_all(dest).map_err(storage("unpack_dir"))?;
             continue;
         }
-        let parent = path.parent().ok_or(invalid)?;
-        fs::create_dir_all(stage.join(parent))?;
+        let parent = path.parent().ok_or_else(invalid)?;
+        fs::create_dir_all(stage.join(parent)).map_err(storage("unpack_dir"))?;
         if kind.is_file() {
-            let mut output = File::create_new(dest)?;
-            if io::copy(&mut entry, &mut output)? != entry.size() {
-                return Err(invalid.into());
+            let mut output = File::create_new(dest).map_err(storage("unpack_file"))?;
+            if io::copy(&mut entry, &mut output).map_err(|e| match e.kind() {
+                io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof => invalid(),
+                _ => storage("unpack_file")(e),
+            })? != entry.size()
+            {
+                return Err(invalid());
             }
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
                 output
-                    .set_permissions(fs::Permissions::from_mode(entry.header().mode()? & 0o777))?;
+                    .set_permissions(fs::Permissions::from_mode(
+                        entry.header().mode().map_err(archive)? & 0o777,
+                    ))
+                    .map_err(storage("unpack_chmod"))?;
             }
             files += 1;
         } else if kind.is_symlink() {
-            let target = entry.link_name()?.ok_or(invalid)?;
-            links.push((dest, relative_target(parent, &target)?));
+            let target = entry.link_name().map_err(archive)?.ok_or_else(invalid)?;
+            links.push((dest, relative_target(parent, &target).map_err(archive)?));
         } else {
-            return Err(invalid.into());
+            return Err(invalid());
         }
     }
     let mut stream = tar.into_inner();
-    io::copy(&mut stream, &mut io::sink())?;
+    io::copy(&mut stream, &mut io::sink()).map_err(archive)?;
     if stream.limit() == 0 || files == 0 {
-        return Err(invalid.into());
+        return Err(invalid());
     }
     #[cfg(target_os = "android")]
     {
         let resolver = stage.join("etc/resolv.conf");
-        if !resolver.try_exists()? {
-            fs::create_dir_all(stage.join("etc"))?;
-            let config = match fs::read("/etc/resolv.conf") {
-                Ok(data) => data,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => b"nameserver 127.0.0.1\n".to_vec(),
-                Err(e) => return Err(e),
-            };
-            File::create_new(resolver)?.write_all(&config)?;
+        if !links.iter().any(|(dest, _)| dest == &resolver) {
+            seed_resolver(stage, || fs::read("/etc/resolv.conf"))
+                .map_err(storage("unpack_resolv"))?;
         }
     }
     for (dest, target) in links {
         #[cfg(unix)]
-        std::os::unix::fs::symlink(target, dest)?;
+        std::os::unix::fs::symlink(target, dest).map_err(storage("unpack_symlink"))?;
         #[cfg(windows)]
-        std::os::windows::fs::symlink_file(target, dest)?;
+        std::os::windows::fs::symlink_file(target, dest).map_err(storage("unpack_symlink"))?;
     }
     Ok(())
 }
