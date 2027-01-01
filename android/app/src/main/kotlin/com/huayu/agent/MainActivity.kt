@@ -272,6 +272,7 @@ private fun HuayuAgentShell(
                         onSelectLanguage = onSelectLanguage,
                         hyzukuEngine = app.hyzukuEngine,
                         vivoKeepAliveGuide = app.vivoKeepAliveGuide,
+                        cliInstaller = app.cliInstaller,
                         onOpenBrowser = { showingBrowser = true },
                         mirrorSource = mirrorSource,
                         onMirrorSourceChange = { mirrorSource = it },

@@ -10,6 +10,7 @@ import com.huayu.agent.bridge.runtime.NativeCoreRpcClient
 import com.huayu.agent.debugapi.DebugApiHost
 import com.huayu.agent.platform.browser.HyBrowserSessionController
 import com.huayu.agent.platform.browser.HyWebViewEngine
+import com.huayu.agent.platform.exec.HyCliInstaller
 import com.huayu.agent.platform.exec.HyExecRouter
 import com.huayu.agent.platform.exec.HyExtBridgeBackend
 import com.huayu.agent.platform.exec.HyRuntimeInstaller
@@ -46,6 +47,12 @@ class HuayuAgentApplication : Application(), DebugApiHost {
     lateinit var execRouter: HyExecRouter
         private set
 
+    lateinit var cliInstaller: HyCliInstaller
+        private set
+
+    lateinit var accountHomesDir: File
+        private set
+
     lateinit var hyRuntimeInstaller: HyRuntimeInstaller
         private set
 
@@ -72,6 +79,7 @@ class HuayuAgentApplication : Application(), DebugApiHost {
         .put("hyzukuTls", ::hyzukuTlsProvider.isInitialized)
         .put("browserController", ::browserController.isInitialized)
         .put("hyRuntimeInstaller", ::hyRuntimeInstaller.isInitialized)
+        .put("cliInstaller", ::cliInstaller.isInitialized)
 
     override fun onCreate() {
         super.onCreate()
@@ -96,6 +104,11 @@ class HuayuAgentApplication : Application(), DebugApiHost {
                 HyExtBridgeBackend(),
             ),
         )
+        accountHomesDir = File(filesDir, ACCOUNTS_DIR)
+        cliInstaller = HyCliInstaller(
+            router = execRouter,
+            metadataDir = File(filesDir, HY_CLI_METADATA_DIR),
+        )
         hyRuntimeInstaller = HyRuntimeInstaller(
             installDir = File(noBackupFilesDir, HYRUNTIME_INSTALL_DIR),
         )
@@ -105,7 +118,12 @@ class HuayuAgentApplication : Application(), DebugApiHost {
         )
     }
 
+    fun resolveAccountHome(accountId: String, createIfMissing: Boolean = false): File =
+        HyCliInstaller.resolveAccountHome(accountHomesDir, accountId, createIfMissing)
+
     private companion object {
         const val HYRUNTIME_INSTALL_DIR = "hyruntime"
+        const val HY_CLI_METADATA_DIR = "hy_cli"
+        const val ACCOUNTS_DIR = "accounts"
     }
 }
