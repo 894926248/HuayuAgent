@@ -1,5 +1,6 @@
 package com.huayu.agent
 
+import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Bundle
@@ -103,6 +104,7 @@ class MainActivity : ComponentActivity() {
                 DawnTheme(darkTheme = darkTheme) {
                     HuayuAgentShell(
                         app = app,
+                        hostActivity = this,
                         darkTheme = darkTheme,
                         onToggleTheme = { darkTheme = !darkTheme },
                         languageChoice = languageChoice,
@@ -117,14 +119,56 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun HuayuAgentShell(
     app: HuayuAgentApplication,
+    hostActivity: Activity,
     darkTheme: Boolean,
     onToggleTheme: () -> Unit,
     languageChoice: AppLanguageChoice,
     onSelectLanguage: (AppLanguageChoice) -> Unit,
 ) {
+    val context = LocalContext.current
+    var onboardingDismissed by remember {
+        mutableStateOf(HyRuntimePreferences.isOnboardingDismissed(context))
+    }
+    var hyRuntimeInstalled by remember {
+        mutableStateOf(HyRuntimePreferences.isHyRuntimeInstalled(context))
+    }
+    var mirrorSource by remember {
+        mutableStateOf(HyRuntimePreferences.getPreferredMirror(context))
+    }
+    var customMirrorUrl by remember {
+        mutableStateOf(HyRuntimePreferences.getCustomMirrorUrl(context))
+    }
+    var showHyRuntimeSheet by remember { mutableStateOf(false) }
+
     var destination by remember { mutableStateOf(AppDestination.Chat) }
     var activeProjectId by remember { mutableStateOf<String?>("proj_huayu") }
     var showingBrowser by remember { mutableStateOf(false) }
+
+    if (!onboardingDismissed) {
+        OnboardingScreen(
+            mirrorSource = mirrorSource,
+            onMirrorSourceChange = { mirrorSource = it },
+            customMirrorUrl = customMirrorUrl,
+            onCustomMirrorUrlChange = { customMirrorUrl = it },
+            hyRuntimeInstalled = hyRuntimeInstalled,
+            onInstalledChanged = { hyRuntimeInstalled = it },
+            onCompleteOrSkip = { onboardingDismissed = true },
+            modifier = Modifier.fillMaxSize(),
+        )
+        return
+    }
+
+    if (showHyRuntimeSheet) {
+        HyRuntimeInstallSheet(
+            mirrorSource = mirrorSource,
+            onMirrorSourceChange = { mirrorSource = it },
+            customMirrorUrl = customMirrorUrl,
+            onCustomMirrorUrlChange = { customMirrorUrl = it },
+            initiallyInstalled = hyRuntimeInstalled,
+            onInstalledChanged = { hyRuntimeInstalled = it },
+            onDismissRequest = { showHyRuntimeSheet = false },
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -193,12 +237,20 @@ private fun HuayuAgentShell(
                         modifier = Modifier.fillMaxSize(),
                     )
 
-                    AppDestination.Projects -> ItemsWorkspaceScreen(
-                        rpcClient = app.rpcClient,
-                        activeProjectId = activeProjectId,
-                        onSelectProject = { activeProjectId = it },
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    AppDestination.Projects -> Column(modifier = Modifier.fillMaxSize()) {
+                        if (!hyRuntimeInstalled) {
+                            HyRuntimeInstallBanner(
+                                onOpenSheet = { showHyRuntimeSheet = true },
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            )
+                        }
+                        ItemsWorkspaceScreen(
+                            rpcClient = app.rpcClient,
+                            activeProjectId = activeProjectId,
+                            onSelectProject = { activeProjectId = it },
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                        )
+                    }
 
                     AppDestination.Workers -> WorkersScreen(
                         rpcClient = app.rpcClient,
@@ -221,6 +273,13 @@ private fun HuayuAgentShell(
                         hyzukuEngine = app.hyzukuEngine,
                         vivoKeepAliveGuide = app.vivoKeepAliveGuide,
                         onOpenBrowser = { showingBrowser = true },
+                        mirrorSource = mirrorSource,
+                        onMirrorSourceChange = { mirrorSource = it },
+                        customMirrorUrl = customMirrorUrl,
+                        onCustomMirrorUrlChange = { customMirrorUrl = it },
+                        hyRuntimeInstalled = hyRuntimeInstalled,
+                        onOpenHyRuntimeSheet = { showHyRuntimeSheet = true },
+                        hostActivity = hostActivity,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }

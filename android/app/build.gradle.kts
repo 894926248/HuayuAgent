@@ -48,6 +48,7 @@ kotlin {
 dependencies {
     implementation(project(":design-dawn"))
     implementation(project(":core-bridge"))
+    implementation(project(":debug-api"))
     implementation(project(":feature-chat"))
     implementation(project(":feature-items"))
     implementation(project(":feature-workers"))
