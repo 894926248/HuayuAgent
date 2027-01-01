@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">花雨智能体</string>
+    <string name="app_nav_chat">对话</string>
+    <string name="app_nav_projects">项目</string>
+    <string name="app_nav_workers">子代理</string>
+    <string name="app_nav_automations">自动化</string>
+    <string name="app_nav_artifacts">产物</string>
+    <string name="app_nav_settings">设置</string>
+    <string name="app_nav_browser">浏览器</string>
+    <string name="app_action_theme">切换主题</string>
+    <string name="app_settings_title">设置</string>
+    <string name="app_settings_subtitle">语言、HyUpdater、Hyzuku、保活引导与全局存储权限</string>
+    <string name="app_lang_title">显示语言</string>
+    <string name="app_lang_system">跟随系统</string>
+    <string name="app_lang_zh">简体中文</string>
+    <string name="app_lang_en">English</string>
+    <string name="app_storage_title">全局所有文件访问权限</string>
+    <string name="app_storage_granted">已全局授权（MANAGE_EXTERNAL_STORAGE）</string>
+    <string name="app_storage_missing">授权一次永久记住免反复弹窗（绝不触碰 redb 主库与 Keystore）。</string>
+    <string name="app_storage_action_grant">一键授权</string>
+    <string name="app_storage_action_open">打开系统设置</string>
+    <string name="app_updater_title">HyUpdater 镜像源与校验</string>
+    <string name="app_updater_source_official">官方源</string>
+    <string name="app_updater_source_mirror">国内镜像</string>
+    <string name="app_updater_source_custom">自定义</string>
+    <string name="app_updater_custom_label">自定义镜像 URL</string>
+    <string name="app_updater_custom_placeholder">https://mirror.example.com/huayu</string>
+    <string name="app_updater_speed_test">测速</string>
+    <string name="app_updater_speed_done">%1$d ms</string>
+    <string name="app_updater_sha_label">SHA-256 校验：%1$s</string>
+    <string name="app_updater_sig_label">签名指纹：%1$s</string>
+    <string name="app_updater_check_action">检查并校验更新</string>
+    <string name="app_updater_up_to_date">校验通过 · 已是最新</string>
+    <string name="app_hyzuku_title">Hyzuku 双模免 Root 特权</string>
+    <string name="app_hyzuku_subtitle">内置无线调试（uid=2000）与 Device Owner（零外部 Shizuku/Dhizuku）</string>
+    <string name="app_hyzuku_mode_wireless">无线调试</string>
+    <string name="app_hyzuku_mode_owner">设备所有者</string>
+    <string name="app_hyzuku_status_ready">已就绪</string>
+    <string name="app_hyzuku_status_inactive">未配对</string>
+    <string name="app_hyzuku_host_label">配对主机:端口</string>
+    <string name="app_hyzuku_code_label">配对码</string>
+    <string name="app_hyzuku_pair_action">配对</string>
+    <string name="app_hyzuku_pair_error">请输入有效的 主机:端口 与 6 位配对码。</string>
+    <string name="app_hyzuku_pair_note">TLS 传输将在 W3-B 运行时接入；界面严格掩码且不落盘配对码。</string>
+    <string name="app_keepalive_title">保活与 Vivo OriginOS 引导</string>
+    <string name="app_keepalive_subtitle">采用 specialUse FGS + WakeLock + AlarmManager（零 WorkManager）。</string>
+    <string name="app_keepalive_open">去设置</string>
+    <string name="app_keepalive_done">已完成</string>
+    <string name="app_exec_title">HyExecRouter 执行后端</string>
+    <string name="app_exec_subtitle">HyShell · HySandbox · HyVm · HyExtBridge</string>
+    <string name="app_exec_status_ready">已注册</string>
+    <string name="app_exec_status_optional">可选外接</string>
+    <string name="app_browser_launch">打开 HyBrowser</string>
+    <string name="app_browser_close">返回</string>
+</resources>

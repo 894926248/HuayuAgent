@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="workers_title">Subagents</string>
+    <string name="workers_subtitle">Orca-style minimal worker status &amp; multi-bot timeline</string>
+    <string name="workers_bar_running">Running (%1$d)</string>
+    <string name="workers_bar_idle">All workers settled</string>
+    <string name="workers_bar_expand">Expand workers</string>
+    <string name="workers_bar_collapse">Collapse workers</string>
+    <string name="workers_state_spawning">Spawning</string>
+    <string name="workers_state_running">Running</string>
+    <string name="workers_state_waiting">Waiting</string>
+    <string name="workers_state_stopping">Stopping</string>
+    <string name="workers_state_completed">Completed</string>
+    <string name="workers_state_failed">Failed</string>
+    <string name="workers_state_cancelled">Cancelled</string>
+    <string name="workers_detail_title">Worker Context</string>
+    <string name="workers_detail_role">Role: %1$s</string>
+    <string name="workers_detail_summary_label">Summary (&lt;=150 chars)</string>
+    <string name="workers_action_cancel">Cancel worker</string>
+    <string name="workers_cancel_dialog_title">Cascade cancel worker?</string>
+    <string name="workers_cancel_dialog_body">This stops the selected subagent and propagates cancellation to any active child calls.</string>
+    <string name="workers_cancel_confirm">Cancel</string>
+    <string name="workers_timeline_title">Multi-Bot Message Timeline</string>
+    <string name="workers_sample_1_name">ui-builder</string>
+    <string name="workers_sample_1_role">DawnUI Engineer</string>
+    <string name="workers_sample_1_summary">Implemented WorkBuddy layout with 100% DawnUI controls and bilingual string resources.</string>
+    <string name="workers_sample_2_name">ci-verifier</string>
+    <string name="workers_sample_2_role">Gate Auditor</string>
+    <string name="workers_sample_2_summary">Queued compileDebugKotlin and 4/4 CI gate checks for Android modules.</string>
+    <string name="workers_sample_msg_1">ui-builder finished feature-chat and feature-items scaffolding.</string>
+    <string name="workers_sample_msg_2">ci-verifier waiting for W3-C batch commit before running gate checks.</string>
+</resources>

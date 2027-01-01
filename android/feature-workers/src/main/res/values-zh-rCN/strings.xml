@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="workers_title">子代理</string>
+    <string name="workers_subtitle">Orca 式极简状态条与多 Bot 协同时间线</string>
+    <string name="workers_bar_running">运行中 %1$d</string>
+    <string name="workers_bar_idle">所有子代理已收口</string>
+    <string name="workers_bar_expand">展开子代理</string>
+    <string name="workers_bar_collapse">收起子代理</string>
+    <string name="workers_state_spawning">启动中</string>
+    <string name="workers_state_running">运行中</string>
+    <string name="workers_state_waiting">等待父级</string>
+    <string name="workers_state_stopping">停止中</string>
+    <string name="workers_state_completed">已完成</string>
+    <string name="workers_state_failed">失败</string>
+    <string name="workers_state_cancelled">已取消</string>
+    <string name="workers_detail_title">子代理独立上下文</string>
+    <string name="workers_detail_role">角色：%1$s</string>
+    <string name="workers_detail_summary_label">摘要（≤150 字）</string>
+    <string name="workers_action_cancel">取消子代理</string>
+    <string name="workers_cancel_dialog_title">确认级联取消子代理？</string>
+    <string name="workers_cancel_dialog_body">将停止所选子代理并级联取消其挂起的工具与子任务。</string>
+    <string name="workers_cancel_confirm">确认取消</string>
+    <string name="workers_timeline_title">多 Bot 协同消息时间线</string>
+    <string name="workers_sample_1_name">ui-builder</string>
+    <string name="workers_sample_1_role">DawnUI 工程师</string>
+    <string name="workers_sample_1_summary">已完成 WorkBuddy 布局、100% DawnUI 控件与中英双语资源装配。</string>
+    <string name="workers_sample_2_name">ci-verifier</string>
+    <string name="workers_sample_2_role">门禁审计员</string>
+    <string name="workers_sample_2_summary">已排队准备对 6 个 Android 模块执行 compileDebugKotlin 与 4/4 CI 门禁。</string>
+    <string name="workers_sample_msg_1">ui-builder 已完成 feature-chat 与 feature-items 脚手架。</string>
+    <string name="workers_sample_msg_2">ci-verifier 正等待本批代码提交后执行门禁校验。</string>
+</resources>

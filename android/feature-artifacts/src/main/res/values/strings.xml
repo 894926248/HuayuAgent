@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="artifacts_title">Artifacts</string>
+    <string name="artifacts_subtitle">Local Markdown, Code, Diff &amp; Image previews</string>
+    <string name="artifacts_filter_all">All</string>
+    <string name="artifacts_filter_markdown">Markdown</string>
+    <string name="artifacts_filter_code">Code</string>
+    <string name="artifacts_filter_diff">Diff</string>
+    <string name="artifacts_filter_image">Image</string>
+    <string name="artifacts_action_preview">Preview</string>
+    <string name="artifacts_action_export">Export</string>
+    <string name="artifacts_action_delete">Delete</string>
+    <string name="artifacts_exported_notice">Export queued via SAF: %1$s</string>
+    <string name="artifacts_unsafe_path">Unsafe path rejected.</string>
+    <string name="artifacts_delete_title">Delete artifact?</string>
+    <string name="artifacts_delete_body">Removes %1$s from the local artifact index.</string>
+    <string name="artifacts_delete_confirm">Delete</string>
+    <string name="artifacts_image_meta">Local image preview (%1$s)</string>
+    <string name="artifacts_size_sha">%1$s · sha256:%2$s</string>
+    <string name="artifacts_empty">No artifacts match this filter.</string>
+</resources>
