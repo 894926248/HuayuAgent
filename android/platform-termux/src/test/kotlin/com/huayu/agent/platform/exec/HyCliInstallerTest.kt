@@ -279,10 +279,15 @@ class HyCliInstallerTest {
             val js = File(dir, "cli.js")
             var response = HyNodeResult(0, "  codex 1.2.3 token=hidden  \n", "", false)
             val runner = HyNodeRunner { request ->
-                assertEquals(listOf("node", js.absolutePath, "--version"), request.argv.toList())
                 assertEquals(dir.absolutePath, request.cwd)
                 val home = File(metaDir, "probe-homes/codex").canonicalFile
                 assertTrue(home.isDirectory)
+                val compatFile = File(home, "hy-node-compat.cjs")
+                assertTrue(compatFile.isFile)
+                assertEquals(
+                    listOf("node", "--require", compatFile.absolutePath, js.absolutePath, "--version"),
+                    request.argv.toList(),
+                )
                 assertEquals(listOf("HOME=$home", "GEMINI_CLI_NO_RELAUNCH=1", "NO_COLOR=1"), request.env.toList())
                 response
             }
