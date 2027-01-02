@@ -41,14 +41,14 @@ jobs:
           [[ $NODE_VERSION =~ ^v22\.[0-9]+\.[0-9]+$ ]]
           [[ $API_LEVEL =~ ^[1-9][0-9]$ && $API_LEVEL -ge 26 ]]
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install build tools and pinned NDK
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential python3 ninja-build pkg-config nasm xz-utils
-          sdkmanager --install "ndk;$NDK_VERSION"
+          sdkmanager="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null || true
+          "$sdkmanager" --install "ndk;$NDK_VERSION"
           ndk="$ANDROID_HOME/ndk/$NDK_VERSION"
           llvm="$ndk/toolchains/llvm/prebuilt/linux-x86_64"
           for tool in aarch64-linux-android${API_LEVEL}-clang{,++} llvm-{ar,readelf,strip}; do
