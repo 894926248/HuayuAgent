@@ -1,0 +1,142 @@
+name: Build Android libnode (arm64-v8a)
+
+on:
+  workflow_dispatch:
+    inputs:
+      node_version:
+        description: Official Node.js 22 release (including v)
+        type: string
+        required: true
+        default: 'v22.14.0'
+      api_level:
+        description: Android API level (26 or higher)
+        type: string
+        required: true
+        default: '26'
+      create_release:
+        description: Publish the archive and checksum as a GitHub Release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      NODE_VERSION: ${{ inputs.node_version }}
+      API_LEVEL: ${{ inputs.api_level }}
+      NDK_VERSION: '28.2.13676358'
+      ARCHIVE: libnode-android-arm64-${{ inputs.node_version }}.tar.gz
+    steps:
+      - name: Validate release and API level
+        run: |
+          [[ $NODE_VERSION =~ ^v22\.[0-9]+\.[0-9]+$ ]]
+          [[ $API_LEVEL =~ ^[1-9][0-9]$ && $API_LEVEL -ge 26 ]]
+
+      - name: Install build tools and pinned NDK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3 ninja-build pkg-config nasm xz-utils
+          sdkmanager --install "ndk;$NDK_VERSION"
+          ndk="$ANDROID_HOME/ndk/$NDK_VERSION"
+          llvm="$ndk/toolchains/llvm/prebuilt/linux-x86_64"
+          for tool in aarch64-linux-android${API_LEVEL}-clang{,++} llvm-{ar,readelf,strip}; do
+            test -x "$llvm/bin/$tool"
+            "$llvm/bin/$tool" --version
+          done
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          echo "LLVM=$llvm" >> "$GITHUB_ENV"
+          echo "$llvm/bin" >> "$GITHUB_PATH"
+
+      - name: Verify official Node.js source before extraction
+        run: |
+          base="https://nodejs.org/dist/$NODE_VERSION"
+          source_tar="node-$NODE_VERSION.tar.xz"
+          for file in SHASUMS256.txt "$source_tar"; do
+            curl --fail --show-error --location --retry 3 --output "$file" "$base/$file"
+          done
+          awk -v file="$source_tar" '$2 == file {print $1 "  " file}' SHASUMS256.txt | sha256sum --check --strict -
+          mkdir node
+          tar -xJf "$source_tar" --strip-components=1 -C node
+
+      - name: Cross-compile libnode with small ICU and upstream stdout/stderr (fd 1/2)
+        working-directory: node
+        run: |
+          # Node 22 android-configure hardcodes its configure arguments. Mirror its
+          # GYP settings here so we can request a shared build without source patches.
+          export GYP_DEFINES="target_arch=arm64 v8_target_arch=arm64 android_target_arch=arm64 host_os=linux OS=android android_ndk_path=$ANDROID_NDK_HOME"
+          export CC="$LLVM/bin/aarch64-linux-android${API_LEVEL}-clang"
+          export CXX="$CC++" AR="$LLVM/bin/llvm-ar"
+          export LINK="$CXX" LDFLAGS='-Wl,-z,max-page-size=16384'
+          export CC_host=gcc CXX_host=g++ LINK_host=g++ AR_host=ar
+          # Android's unversioned .so suffix makes GYP set SONAME to libnode.so.
+          ./configure --shared --dest-os=android --dest-cpu=arm64 --cross-compiling \
+            --with-intl=small-icu --without-inspector --without-node-snapshot \
+            --openssl-no-asm --partly-static
+          make -C out -j"$(nproc)" BUILDTYPE=Release libnode
+
+      - name: Stage libraries, public headers and notices
+        run: |
+          abi=dist-libnode/arm64-v8a
+          include=dist-libnode/include
+          mkdir -p "$abi" "$include"
+          lib=node/out/Release/lib.target/libnode.so
+          if [[ ! -f $lib ]]; then lib=node/out/Release/libnode.so; fi
+          cp "$lib" "$abi/libnode.so"
+          "$LLVM/bin/llvm-strip" --strip-unneeded "$abi/libnode.so"
+          cp "$LLVM/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$abi/"
+          cp node/src/{node,node_version,node_buffer,node_object_wrap,node_api,node_api_types,js_native_api,js_native_api_types}.h "$include/"
+          cp -R node/deps/{v8,uv}/include/. "$include/"
+          cp node/LICENSE dist-libnode/LICENSE-node
+          cp "$ANDROID_NDK_HOME/NOTICE" dist-libnode/NOTICE-ndk
+          cp "$ANDROID_NDK_HOME/NOTICE.toolchain" dist-libnode/
+
+      - name: Check ELF identity, SONAME and every LOAD alignment
+        run: |
+          readelf="$LLVM/bin/llvm-readelf"
+          for lib in dist-libnode/arm64-v8a/*.so; do
+            echo "Checking $lib"
+            header=$("$readelf" -h "$lib")
+            grep -E 'Class:[[:space:]]+ELF64$' <<< "$header"
+            grep -E 'Machine:[[:space:]]+AArch64$' <<< "$header"
+            grep -E 'Type:[[:space:]]+DYN[[:space:]]' <<< "$header"
+            "$readelf" -lW "$lib" | awk '
+              $1 == "LOAD" { print; loads++; if ($NF != "0x4000") bad++ }
+              END { if (!loads || bad) exit 1 }'
+            dynamic=$("$readelf" -dW "$lib")
+            grep '(NEEDED)' <<< "$dynamic"
+            grep '(SONAME)' <<< "$dynamic" | grep -F "[${lib##*/}]"
+            sha256sum "$lib"
+          done
+
+      - name: Package verified distribution
+        run: |
+          tar -czf "$ARCHIVE" -C dist-libnode .
+          sha256sum "$ARCHIVE" | tee sha256.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libnode-android-arm64-${{ inputs.node_version }}
+          path: |
+            ${{ env.ARCHIVE }}
+            sha256.txt
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Publish GitHub Release
+        if: inputs.create_release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "libnode-${NODE_VERSION}-android-arm64" "$ARCHIVE" sha256.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Node.js $NODE_VERSION for Android arm64-v8a" \
+            --notes "Android API $API_LEVEL, NDK $NDK_VERSION, small ICU, 16 KiB LOAD alignment."
