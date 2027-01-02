@@ -70,6 +70,7 @@ class HyCliSessionRunner internal constructor(
         }
         val key = accounts.acquire(account)
         try {
+            if (gemini) seedTrustedFolder(home)
             // Replace rather than follow any file left in HOME by the previous session.
             val shim = File(home, "hy-node-compat.cjs")
             Files.deleteIfExists(shim.toPath())
@@ -88,9 +89,14 @@ class HyCliSessionRunner internal constructor(
                 throw IllegalStateException("Embedded CLI execution failed")
             }
             fun redact(text: String) = if (key == null) text else text.replace(key, "[REDACTED]")
-            val result = HyCliPromptResult(raw.exitCode, redact(raw.stdout), redact(raw.stderr), account.id)
+            // OAuth credentials are managed by the CLI, not available for exact key replacement.
+            val stderr = redact(raw.stderr)
+            val diagnostic = if (!gemini) stderr else stderr.lineSequence().joinToString("\n") { line ->
+                if (sensitiveDiagnostic.containsMatchIn(line)) "[REDACTED]" else line
+            }
+            val result = HyCliPromptResult(raw.exitCode, redact(raw.stdout), diagnostic, account.id)
             val limited = !raw.timedOut && raw.exitCode != 0 &&
-                (quota.containsMatchIn(result.stderr) || quota.containsMatchIn(result.stdout))
+                (quota.containsMatchIn(stderr) || quota.containsMatchIn(result.stdout))
             val next = when {
                 !limited -> null
                 allowRetry -> accounts.markRateLimitedAndRotate(account.cliId, account.id, COOLDOWN_MS, clock())
@@ -102,7 +108,26 @@ class HyCliSessionRunner internal constructor(
         }
     }
 
+    private fun seedTrustedFolder(home: File) {
+        val directory = File(home.canonicalFile, ".gemini")
+        Files.createDirectories(directory.toPath())
+        check(directory.canonicalFile == directory) { "Invalid Gemini configuration directory" }
+        val trust = directory.toPath().resolve("trustedFolders.json")
+        val path = home.canonicalPath
+        require(path.none { it < ' ' })
+        val escaped = path.replace("\\", "\\\\").replace("\"", "\\\"")
+        try {
+            Files.write(trust, """{"$escaped":"TRUST_FOLDER"}""".toByteArray(), java.nio.file.StandardOpenOption.CREATE_NEW)
+        } catch (exists: java.nio.file.FileAlreadyExistsException) {
+            // Preserve existing decisions, including explicit distrust. Never follow a link.
+            if (!Files.isRegularFile(trust, java.nio.file.LinkOption.NOFOLLOW_LINKS)) throw exists
+        }
+    }
+
     private companion object {
+        val sensitiveDiagnostic = Regex(
+            """(?i)bearer\s|(?:access|refresh|id)[_-]?token|client_secret|[?&](?:code|key|token)=|ya29\.|1//|AIza[\w-]{20,}""",
+        )
         const val COOLDOWN_MS = 60_000L
         // Mask normal console output before the Node bridge captures it, then redact again after IPC.
         val COMPAT = """
