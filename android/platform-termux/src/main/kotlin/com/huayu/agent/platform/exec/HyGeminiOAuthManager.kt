@@ -177,9 +177,21 @@ class HyGeminiOAuthManager internal constructor(
               }
               return true;
             }
+            let consentRl, consentAnswered = false;
             for (const stream of [process.stdout, process.stderr]) {
               const write = stream.write.bind(stream);
-              stream.write = (chunk, ...args) => { relay(chunk.toString()); return write(chunk, ...args); };
+              stream.write = (chunk, ...args) => {
+                const text = chunk.toString();
+                relay(text);
+                if (stream === process.stdout && !consentAnswered && consentRl &&
+                    text.includes('Opening authentication page in your browser') && text.includes('[Y/n]')) {
+                  consentAnswered = true;
+                  const rl = consentRl;
+                  // Gemini 0.74.1 registers its line listener immediately after writing the prompt.
+                  setImmediate(() => rl.emit('line', 'Y'));
+                }
+                return write(chunk, ...args);
+              };
             }
             const cp = require('node:child_process');
             for (const method of ['spawn', 'execFile']) {
@@ -208,14 +220,7 @@ class HyGeminiOAuthManager internal constructor(
               const createInterface = readline.createInterface;
               readline.createInterface = function(...args) {
                 const rl = createInterface.apply(this, args);
-                const question = rl.question;
-                rl.question = function(prompt, callback) {
-                  if (typeof prompt === 'string' && typeof callback === 'function' &&
-                      prompt.includes('Opening authentication page in your browser') && prompt.includes('[Y/n]')) {
-                    return callback('Y');
-                  }
-                  return question.apply(this, arguments);
-                };
+                if (args[0]?.input === process.stdin) consentRl = rl;
                 return rl;
               };
             }

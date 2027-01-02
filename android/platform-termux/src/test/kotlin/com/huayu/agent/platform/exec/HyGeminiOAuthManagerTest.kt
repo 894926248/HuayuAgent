@@ -51,12 +51,50 @@ class HyGeminiOAuthManagerTest {
         assertTrue(js.contains("fs.renameSync(path + '.tmp', path)"))
     }
 
-    @Test fun bridgeConfirmsOnlyTheBrowserLaunchQuestion() {
-        val js = HyGeminiOAuthManager.BRIDGE
-        assertTrue(js.contains("require('node:readline'), require('readline')"))
-        assertTrue(js.contains("prompt.includes('Opening authentication page in your browser') && prompt.includes('[Y/n]')"))
-        assertTrue(js.contains("return callback('Y');"))
-        assertTrue(js.contains("return question.apply(this, arguments);"))
+    @Test fun gemini0741BrowserPromptGetsExactlyOneLineAfterListenerRegistration() {
+        val bridge = temp.newFile("bridge.cjs").apply { writeText(HyGeminiOAuthManager.BRIDGE) }
+        val smoke = temp.newFile("smoke.cjs").apply {
+            writeText("""
+                const assert = require('node:assert/strict');
+                const readline = require(process.argv[2]);
+                const tick = () => new Promise(resolve => setImmediate(resolve));
+                const prompt = '\nOpening authentication page in your browser. Do you want to continue? [Y/n]: ';
+                // A drained event loop with an unresolved Promise must fail the smoke test.
+                process.exitCode = 1;
+                (async () => {
+                  const rl = readline.createInterface({input: process.stdin, terminal: false});
+                  const other = readline.createInterface({input: new (require('node:stream').PassThrough)()});
+                  other.on('line', () => assert.fail('unexpected non-stdin consent'));
+                  const answers = [];
+                  rl.on('line', line => answers.push(line));
+                  process.stdout.write('Delete data? [Y/n]: ');
+                  process.stdout.write('Opening authentication page in your browser [y/N]: ');
+                  process.stderr.write(prompt);
+                  await tick();
+                  assert.deepEqual(answers, []);
+                  process.stdout.write(prompt);
+                  const answer = await new Promise(resolve => rl.on('line', line => resolve(line)));
+                  assert.equal(answer, 'Y');
+                  process.stdout.write(prompt);
+                  await tick();
+                  assert.deepEqual(answers, ['Y']);
+                  rl.close();
+                  other.close();
+                  process.exitCode = 0;
+                })();
+            """.trimIndent())
+        }
+        for (module in listOf("readline", "node:readline")) {
+            val node = ProcessBuilder("node", "--require", bridge.path, smoke.path, module)
+                .redirectErrorStream(true).start()
+            try {
+                node.outputStream.close() // Embedded stdin is already at EOF.
+                assertTrue(node.waitFor(5, java.util.concurrent.TimeUnit.SECONDS))
+                assertEquals(node.inputStream.bufferedReader().readText(), 0, node.exitValue())
+            } finally {
+                node.destroyForcibly()
+            }
+        }
     }
 
     @Test fun liveBrowserFlowCommitsOnlyAfterMarkerAndNeverCopiesSecrets() = runBlocking {
