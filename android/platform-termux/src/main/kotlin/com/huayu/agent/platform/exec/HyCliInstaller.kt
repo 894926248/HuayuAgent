@@ -949,8 +949,17 @@ class HyCliInstaller(
             // Verification is not an authenticated account session. Give each CLI a private probe HOME.
             val home = resolveAccountHome(File(metadataDir, "probe-homes"), entry.id, createIfMissing = true)
             if (!home.isDirectory) throw IOException("Cannot create verification HOME")
+            // Optional clipboard dependencies reject Android during import, even for --version.
+            val compatFile = File(home, "hy-node-compat.cjs")
+            compatFile.writeText(
+                """
+                if (process.platform === "android") {
+                  Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+                }
+                """.trimIndent(),
+            )
             val result = nodeRunner.run(
-                args = listOf(js.absolutePath, "--version"),
+                args = listOf("--require", compatFile.absolutePath, js.absolutePath, "--version"),
                 cwd = dir.absolutePath,
                 env = mapOf("HOME" to home.absolutePath, "GEMINI_CLI_NO_RELAUNCH" to "1", "NO_COLOR" to "1"),
                 timeoutMs = 20_000L,
