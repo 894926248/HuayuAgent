@@ -249,4 +249,12 @@
     <string name="app_cli_rotate">额度耗尽自动轮换</string>
     <string name="app_cli_rotate_hint">请为至少两个密钥开启。仅在请求因额度耗尽而失败后切换密钥。</string>
     <string name="app_cli_account_error">无法访问凭据，请核对信息后重试。</string>
+    <string name="app_gemini_auto">Gemini CLI · 自动</string>
+    <string name="app_gemini_pro">Gemini 2.5 Pro · CLI</string>
+    <string name="app_gemini_flash">Gemini 2.5 Flash · CLI</string>
+    <string name="app_gemini_failed">Gemini CLI 请求失败（退出码 %1$d），请检查账号和模型权限。</string>
+    <string name="app_gemini_unavailable">无法运行 Gemini CLI，请检查安装状态和当前账号。</string>
+    <string name="app_gemini_timeout">Gemini CLI 请求超时（120 秒）。</string>
+    <string name="app_gemini_empty">Gemini CLI 返回了空回复。</string>
+    <string name="app_gemini_rotated">账号额度已用尽，Gemini CLI 已切换账号并重试一次。</string>
 </resources>

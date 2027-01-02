@@ -55,6 +55,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -95,6 +96,9 @@ import com.huayu.agent.design.DawnTopBarIconSlot
 import com.huayu.agent.feature.artifacts.ArtifactsScreen
 import com.huayu.agent.feature.automations.AutomationsScreen
 import com.huayu.agent.feature.chat.ChatWorkbenchScreen
+import com.huayu.agent.feature.chat.ModelOption
+import com.huayu.agent.platform.exec.CliAuthKind
+import kotlinx.coroutines.CancellationException
 import com.huayu.agent.feature.items.ItemsWorkspaceScreen
 import com.huayu.agent.feature.workers.WorkersScreen
 import com.huayu.agent.platform.browser.HyBrowserPanel
@@ -526,8 +530,53 @@ private fun HuayuAgentShell(
                 ) {
                     when (currentRoute) {
                         AppRoute.Chat -> key(chatSessionNonce) {
+                            val revision by app.cliAccounts.changes.collectAsState()
+                            var ready by remember { mutableStateOf(false) }
+                            LaunchedEffect(revision) {
+                                ready = try {
+                                    withContext(Dispatchers.IO) {
+                                        app.cliAccounts.list("gemini").any { account ->
+                                            account.active && (account.authKind == CliAuthKind.ApiKey ||
+                                                app.cliAccounts.hasOAuthCredentials(account))
+                                        }
+                                    }
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    android.widget.Toast.makeText(context, R.string.app_cli_account_error,
+                                        android.widget.Toast.LENGTH_LONG).show()
+                                    false
+                                }
+                            }
+                            val channel = "Gemini CLI"
                             ChatWorkbenchScreen(
                                 rpcClient = app.rpcClient,
+                                cliChannel = channel,
+                                cliModels = if (!ready) emptyList() else listOf(
+                                    ModelOption(channel, "gemini-cli-auto", stringResource(R.string.app_gemini_auto)),
+                                    ModelOption(channel, "gemini-2.5-pro", stringResource(R.string.app_gemini_pro)),
+                                    ModelOption(channel, "gemini-2.5-flash", stringResource(R.string.app_gemini_flash)),
+                                ),
+                                sendCliPrompt = { model, text ->
+                                    try {
+                                        val result = app.cliSessions.runPrompt(
+                                            cliId = "gemini", prompt = text, timeoutMs = 120_000L,
+                                            model = model.takeUnless { it == "gemini-cli-auto" },
+                                        )
+                                        val reply = when {
+                                            result.exitCode == 124 -> context.getString(R.string.app_gemini_timeout)
+                                            result.exitCode != 0 -> context.getString(R.string.app_gemini_failed, result.exitCode)
+                                            result.stdout.isBlank() -> context.getString(R.string.app_gemini_empty)
+                                            else -> result.stdout.trim()
+                                        }
+                                        if (result.rotatedFromAccountId == null) reply
+                                        else reply + "\n\n" + context.getString(R.string.app_gemini_rotated)
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Exception) {
+                                        context.getString(R.string.app_gemini_unavailable)
+                                    }
+                                },
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }

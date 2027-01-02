@@ -33,6 +33,29 @@ class HyCliSessionRunnerTest {
         assertNull(result.rotatedFromAccountId)
     }
 
+    @Test fun geminiModelIsPreservedAcrossQuotaRotation() = runBlocking {
+        accounts.addApiKey("gemini", "first", "key-a", true)
+        accounts.addApiKey("gemini", "second", "key-b", true)
+        var calls = 0
+        runner { request ->
+            assertFalse(request.keepAliveForeground)
+            assertEquals(listOf("-m", "gemini-2.5-pro", "--prompt=hello"), request.argv.drop(4))
+            if (++calls == 1) HyNodeResult(1, "", "HTTP 429", false) else HyNodeResult(0, "ok", "", false)
+        }.runPrompt("gemini", "hello", 5000, model = "gemini-2.5-pro")
+        assertEquals(2, calls)
+    }
+
+    @Test fun automaticGeminiModelOmitsFlag() = runBlocking {
+        accounts.addOAuthHome("gemini", "work")
+        val session = runner { request ->
+            assertEquals(listOf("--prompt=hello"), request.argv.drop(4))
+            HyNodeResult(0, "ok", "", false)
+        }
+        for (model in listOf(null, "gemini-cli-auto")) {
+            session.runPrompt("gemini", "hello", 5000, model = model)
+        }
+    }
+
     @Test fun onlyTwoAttemptsEvenWhenRetryAlsoExhausted() = runBlocking {
         val a = accounts.addApiKey("gemini", "a", "key-a", true)
         val b = accounts.addApiKey("gemini", "b", "key-b", true)

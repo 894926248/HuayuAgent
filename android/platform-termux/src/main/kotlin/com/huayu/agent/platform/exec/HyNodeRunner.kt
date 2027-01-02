@@ -23,7 +23,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 data class HyNodeResult(val exitCode: Int, val stdout: String, val stderr: String, val timedOut: Boolean)
 
-internal data class HyNodeRequest(val argv: Array<String>, val cwd: String, val env: Array<String>)
+internal data class HyNodeRequest(
+    val argv: Array<String>, val cwd: String, val env: Array<String>, val keepAliveForeground: Boolean,
+)
 
 /** Args exclude argv[0]. Run trusted code only: :hy_node retains the application's permissions. */
 class HyNodeRunner internal constructor(private val execute: suspend (HyNodeRequest) -> HyNodeResult?) {
@@ -34,6 +36,7 @@ class HyNodeRunner internal constructor(private val execute: suspend (HyNodeRequ
         cwd: String,
         env: Map<String, String> = emptyMap(),
         timeoutMs: Long = HyExecRequest.DEFAULT_TIMEOUT_MS,
+        keepAliveForeground: Boolean = false,
     ): HyNodeResult {
         require(timeoutMs > 0) { "timeoutMs must be positive" }
         require(File(cwd).isAbsolute && '\u0000' !in cwd) { "Absolute cwd required" }
@@ -47,7 +50,7 @@ class HyNodeRunner internal constructor(private val execute: suspend (HyNodeRequ
         // Bound both UTF-16 content and per-string Binder overhead.
         val units = (args.asSequence() + entries + cwd).sumOf { it.length.toLong() + 4 }
         require(units <= 128 * 1024) { "Node request exceeds IPC budget" }
-        val request = HyNodeRequest(arrayOf("node", *args.toTypedArray()), cwd, entries)
+        val request = HyNodeRequest(arrayOf("node", *args.toTypedArray()), cwd, entries, keepAliveForeground)
         return withTimeoutOrNull(timeoutMs) {
             singleProcess.withLock {
                 execute(request) ?: HyNodeResult(127, "", "HyNode runtime unavailable", false)
@@ -87,6 +90,7 @@ private class NodeBinding(private val context: Context) {
             val stderr = File.createTempFile("hy-node-err", null, context.cacheDir)
             try {
                 val payload = Bundle().apply {
+                    putBoolean("keepAliveForeground", request.keepAliveForeground)
                     putStringArray("args", request.argv)
                     putString("cwd", request.cwd)
                     putStringArray("env", request.env)
