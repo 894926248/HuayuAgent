@@ -188,7 +188,7 @@ class HyCliInstallerTest {
         val router = HyExecRouter(backends = listOf(vmBackend))
         val metaDir = tempDir.newFolder("cli-meta-script")
         var nowMs = 1_700_000_000_000L
-        val installer = HyCliInstaller(router = router, metadataDir = metaDir, clockMs = { nowMs })
+        val installer = HyCliInstaller(router, metaDir, clockMs = { nowMs }, vmSupportsNativeLinuxClis = true)
 
         // Install
         val events = mutableListOf<HyCliProgress>()
@@ -248,19 +248,78 @@ class HyCliInstallerTest {
     }
 
     @Test
-    fun embeddedNpmLifecycleVerifiesNodeWithoutLinuxBackend() = runTest {
+    fun nativeClisNeverRunThroughEmbeddedNodeMicrodroidOrExternalApps() = runTest {
+        val vm = FakeBackend(HyExecBackendKind.HyVm, HyBackendStatus.Available("hyvm-avf/1"))
+        val bridge = FakeBackend(HyExecBackendKind.HyExtBridge)
+        val installer = HyCliInstaller(
+            HyExecRouter(listOf(vm, bridge)), tempDir.newFolder(),
+            npmInstaller = HyNpmRegistryInstaller(tempDir.newFolder(), listOf("http://127.0.0.1:1"), allowLoopbackHttp = true),
+            nodeRunner = HyNodeRunner { error("Unexpected Node call") },
+        )
+        for (entry in HyCliCatalog.entries) {
+            if (entry.id in setOf("gemini", "codex")) {
+                assertEquals(HyCliRuntimeKind.EmbeddedNode, entry.runtimeKind)
+                continue
+            }
+            assertEquals(HyCliRuntimeKind.NativeLinuxTerminal, entry.runtimeKind)
+            for (result in listOf(installer.install(entry.id), installer.upgrade(entry.id))) {
+                val error = (result as HyCliInstallState.Failed).error
+                assertEquals(HyCliErrorCode.MISSING_RUNTIME, error.code)
+                assertTrue(error.message.startsWith("NATIVE_LINUX_TERMINAL_REQUIRED: ${entry.displayName}"))
+            }
+            assertNull(installer.loadMetadata(entry.id))
+        }
+        assertTrue(vm.requests.isEmpty())
+        assertTrue(bridge.requests.isEmpty())
+    }
+
+    private fun codexArchive(): ByteArray {
         // Tiny ustar fixture with package/package.json (bin: cli.js) and package/cli.js.
-        val archive = Base64.getDecoder().decode(
+        return Base64.getDecoder().decode(
             "H4sIALAVOGsC/+3TsQrCMBDG8TyKZFKQNmmDgi6+SqxBqjUpVkUQ393YCoKLiwrq/7dcchluuHy1LdZ26dK6q8mqCV68mIpGxrQ1eqxKjfX9fO1rPcqM6CnxAftmZ7dxvPhPJ+ntxsmJnIXaeVumRVi4oxzKg9s2ZfDxRSdZksfOvLzeiqqMn0SeBX7BLfdpt9b3zHia/zx/yL8yRpP/TyiCb0Llkios+7LNfq/L+2BKOAAAAAAAAAAAAAAAAL7ABWLuH8MAKAAA",
         )
-        val sri = Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-512").digest(archive))
+    }
+
+    @Test
+    fun geminiRunsJsButRejectsNativeNpmBinBeforeNodeVerification() = runTest {
+        // Two package tarballs with bin set to cli.mjs and bin/claude.exe, respectively.
+        val archives = listOf(
+            "H4sIAMDsOGsC/+3TsQrCMBDG8TyKZFLQNK2lgpOvUksI0TaRRl3EdzdqQXBxUUH8/5ZL7oYbjm9XN9vammx3r2oTgxdvppOqLG81ea5aLxaP97Wf59W8ECMtvuAQ93Wf1ov/dJK+7oxcypUNwbYms6Zz3s2a1smpPJo+uuDTOFeFmqfO2l1/aaq6TZRngd825D4bLvqRHS/zX5RP+ddVXpH/b2iCj6E1qg12PIR8QioAAAAAAAAAAAAAAAB+xwXLDp/QACgAAA==",
+            "H4sIAMDsOGsC/+3TvQrCMBiF4VyKZNY2aUsHJ2/AG3CLNZRo/2itCOK9G6sIdpZC8X2GnOTLkCGcxmQnk9uweWVw7OpK/Jjy0iQZ0hun0ir97Ie51mkUi4USE+i7s2n98+I/3WRlSivXcpPXdV7YMLelq9wqK5xcyottO1dX/loHURD7yd49T34Ns8L0BxvYq5V3gZl69z78/tFp+69UPOp/pBJN/6ew3dEBAAAAAAAAAAAAAACAOXsAFE3P3wAoAAA=",
+        ).map { Base64.getDecoder().decode(it) }
+        withRegistry("@google/gemini-cli", archives) { registry ->
+            var calls = 0
+            val installer = HyCliInstaller(
+                HyExecRouter(listOf(FakeBackend(HyExecBackendKind.HyVm) { error("Unexpected VM call") })),
+                tempDir.newFolder(), npmInstaller = registry,
+                nodeRunner = HyNodeRunner { request ->
+                    calls++
+                    assertEquals("cli.mjs", File(request.argv[3]).name)
+                    HyNodeResult(0, "1.2.3", "", false)
+                },
+            )
+            assertTrue(installer.install("gemini") is HyCliInstallState.Installed)
+            val failure = installer.install("gemini") as HyCliInstallState.Failed
+            assertEquals(HyCliErrorCode.MISSING_RUNTIME, failure.error.code)
+            assertTrue(failure.error.message.startsWith("NATIVE_LINUX_TERMINAL_REQUIRED: Gemini CLI"))
+            assertEquals(1, calls)
+        }
+    }
+
+    private suspend fun withRegistry(
+        pkg: String,
+        archives: List<ByteArray>,
+        test: suspend (HyNpmRegistryInstaller) -> Unit,
+    ) = kotlinx.coroutines.coroutineScope {
         ServerSocket(0, 4, InetAddress.getByName("127.0.0.1")).use { server ->
             server.soTimeout = 10_000
             val base = "http://127.0.0.1:${server.localPort}"
-            val manifest = """{"name":"@openai/codex","version":"1.2.3","dist":{"tarball":"$base/pkg.tgz","integrity":"sha512-$sri"}}"""
             val requests = async(Dispatchers.IO) {
-                repeat(2) {
-                    for ((path, bytes) in listOf("/@openai%2Fcodex/latest" to manifest.toByteArray(), "/pkg.tgz" to archive)) {
+                for (archive in archives) {
+                    val sri = Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-512").digest(archive))
+                    val manifest = """{"name":"$pkg","version":"1.2.3","dist":{"tarball":"$base/pkg.tgz","integrity":"sha512-$sri"}}"""
+                    val latest = "/${pkg.replace("/", "%2F")}/latest"
+                    for ((path, bytes) in listOf(latest to manifest.toByteArray(), "/pkg.tgz" to archive)) {
                         server.accept().use { client ->
                             client.soTimeout = 5_000
                             val input = client.getInputStream().bufferedReader()
@@ -272,7 +331,15 @@ class HyCliInstallerTest {
                     }
                 }
             }
-            val registry = HyNpmRegistryInstaller(tempDir.newFolder("registry"), listOf(base), allowLoopbackHttp = true)
+            test(HyNpmRegistryInstaller(tempDir.newFolder("registry"), listOf(base), allowLoopbackHttp = true))
+            requests.await()
+        }
+    }
+
+    @Test
+    fun embeddedNpmLifecycleVerifiesNodeWithoutLinuxBackend() = runTest {
+        val archive = codexArchive()
+        withRegistry("@openai/codex", listOf(archive, archive)) { registry ->
             val metaDir = tempDir.newFolder("meta")
             val router = HyExecRouter(listOf(FakeBackend(HyExecBackendKind.HyVm) { error("Unexpected router call") }))
             val dir = registry.resolveInstallDir("@openai/codex")
@@ -308,7 +375,6 @@ class HyCliInstallerTest {
             val failed = installer.upgrade("codex") as HyCliInstallState.Failed
             assertEquals(HyCliErrorCode.VERIFICATION_FAILED, failed.error.code)
             assertEquals("failure [REDACTED]", failed.error.message)
-            requests.await()
             assertTrue(js.delete())
             assertTrue(installer.checkStatus("codex") is HyCliStatus.NotInstalled)
             assertTrue(installer.uninstall("codex") is HyCliUninstallResult.Success)
@@ -423,12 +489,12 @@ class HyCliInstallerTest {
         assertTrue(installRes is HyCliInstallState.Failed)
         val error = (installRes as HyCliInstallState.Failed).error
         assertEquals(HyCliErrorCode.MISSING_RUNTIME, error.code)
-        assertTrue(error.message.contains("HyRuntime"))
+        assertTrue(error.message.startsWith("NATIVE_LINUX_TERMINAL_REQUIRED: Antigravity CLI"))
         assertTrue(shellBackend.requests.isEmpty())
 
         val statusRes = installer.checkStatus("agy")
         assertTrue(statusRes is HyCliStatus.MissingRuntime)
-        assertTrue((statusRes as HyCliStatus.MissingRuntime).message.contains("HyRuntime"))
+        assertEquals(error.message, (statusRes as HyCliStatus.MissingRuntime).message)
 
         val uninstallRes = installer.uninstall("agy")
         assertTrue(uninstallRes is HyCliUninstallResult.Failed)
@@ -451,7 +517,7 @@ class HyCliInstallerTest {
             HyExecResult(HyExecBackendKind.HyVm, 0, "ok", "", false, false, 10L)
         }
         val router = HyExecRouter(backends = listOf(vmBackend))
-        val installer = HyCliInstaller(router = router, metadataDir = tempDir.newFolder("cli-meta-cancel"))
+        val installer = HyCliInstaller(router, tempDir.newFolder("cli-meta-cancel"), vmSupportsNativeLinuxClis = true)
 
         val events = mutableListOf<HyCliProgress>()
         val result = installer.install(

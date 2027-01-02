@@ -25,6 +25,8 @@ enum class HyCliInstallMethod {
     Npm,
 }
 
+enum class HyCliRuntimeKind { EmbeddedNode, NativeLinuxTerminal }
+
 /**
  * Immutable catalog entry describing an officially supported Agent CLI.
  */
@@ -39,6 +41,11 @@ data class HyCliCatalogEntry(
     internal val staticDownloadCommand: String? = null,
     internal val staticInstallCommand: String? = null,
     internal val staticUninstallCommand: String? = null,
+    val runtimeKind: HyCliRuntimeKind = if (installMethod == HyCliInstallMethod.Npm) {
+        HyCliRuntimeKind.EmbeddedNode
+    } else {
+        HyCliRuntimeKind.NativeLinuxTerminal
+    },
 ) {
     init {
         HyCliInstaller.validateCliId(id)
@@ -353,6 +360,8 @@ class HyCliInstaller(
     private val verifyTimeoutMs: Long = DEFAULT_VERIFY_TIMEOUT_MS,
     private val npmInstaller: HyNpmRegistryInstaller? = null,
     private val nodeRunner: HyNodeRunner? = null,
+    // AVF availability alone does not imply executable storage for native Linux packages.
+    private val vmSupportsNativeLinuxClis: Boolean = false,
 ) {
     @Volatile
     var currentState: HyCliInstallState = HyCliInstallState.Idle
@@ -403,7 +412,7 @@ class HyCliInstaller(
         preferredBackend: HyExecBackendKind? = null,
     ): HyCliStatus {
         val entry = HyCliCatalog.findById(cliId) ?: return HyCliStatus.UnknownCli(cliId)
-        if (npmInstaller != null && entry.npmPackage != null) {
+        if (entry.runtimeKind == HyCliRuntimeKind.EmbeddedNode && npmInstaller != null && entry.npmPackage != null) {
             return withContext(Dispatchers.IO) {
                 try {
                     val pkg = entry.npmPackage
@@ -421,7 +430,7 @@ class HyCliInstaller(
                 }
             }
         }
-        val backend = when (val resolved = resolveLinuxBackend(preferredBackend)) {
+        val backend = when (val resolved = resolveLinuxBackend(entry, preferredBackend)) {
             is BackendResolution.Selected -> resolved.kind
             is BackendResolution.Failed -> {
                 return if (resolved.error.code == HyCliErrorCode.MISSING_RUNTIME) {
@@ -491,7 +500,7 @@ class HyCliInstaller(
             return HyCliUninstallResult.Cancelled(entry.id)
         }
 
-        if (npmInstaller != null && entry.npmPackage != null) {
+        if (entry.runtimeKind == HyCliRuntimeKind.EmbeddedNode && npmInstaller != null && entry.npmPackage != null) {
             return withContext(Dispatchers.IO) {
                 try {
                     val dir = npmInstaller.resolveInstallDir(entry.npmPackage).toPath()
@@ -507,7 +516,7 @@ class HyCliInstaller(
             }
         }
 
-        val backend = when (val resolved = resolveLinuxBackend(preferredBackend)) {
+        val backend = when (val resolved = resolveLinuxBackend(entry, preferredBackend)) {
             is BackendResolution.Selected -> resolved.kind
             is BackendResolution.Failed -> {
                 return HyCliUninstallResult.Failed(entry.id, resolved.error)
@@ -641,7 +650,7 @@ class HyCliInstaller(
             return emit(HyCliInstallState.Cancelled(entry.id, stage = "ResolvingBackend"))
         }
 
-        if (npmInstaller != null && entry.npmPackage != null) {
+        if (entry.runtimeKind == HyCliRuntimeKind.EmbeddedNode && npmInstaller != null && entry.npmPackage != null) {
             val backend = HyExecBackendKind.HyShell // App-native runtime, not a Linux VM or external bridge.
             emit(HyCliInstallState.Downloading(entry.id, backend, "Fetching ${entry.npmPackage}@latest"), 0.35f)
             var errorCode = HyCliErrorCode.INSTALL_FAILED
@@ -671,7 +680,7 @@ class HyCliInstaller(
             }
         }
 
-        val backend = when (val resolved = resolveLinuxBackend(preferredBackend)) {
+        val backend = when (val resolved = resolveLinuxBackend(entry, preferredBackend)) {
             is BackendResolution.Selected -> resolved.kind
             is BackendResolution.Failed -> {
                 return emit(HyCliInstallState.Failed(entry.id, resolved.error))
@@ -943,6 +952,9 @@ class HyCliInstaller(
         packageVersion: String,
         installedAt: Long,
     ): HyCliStatus {
+        if (js.extension !in setOf("js", "cjs", "mjs")) {
+            return HyCliStatus.Error(entry.id, nativeRuntimeRequired(entry))
+        }
         val version = if (nodeRunner == null) {
             sanitizeOutput(packageVersion)
         } else {
@@ -977,7 +989,15 @@ class HyCliInstaller(
         return HyCliStatus.Installed(entry.id, version, metadata.backend, metadata)
     }
 
-    private suspend fun resolveLinuxBackend(preferredBackend: HyExecBackendKind?): BackendResolution {
+    private fun nativeRuntimeRequired(entry: HyCliCatalogEntry) = HyCliError(
+        HyCliErrorCode.MISSING_RUNTIME,
+        "NATIVE_LINUX_TERMINAL_REQUIRED: ${entry.displayName}. Open Android Linux Terminal and run setup manually.",
+    )
+
+    private suspend fun resolveLinuxBackend(
+        entry: HyCliCatalogEntry,
+        preferredBackend: HyExecBackendKind?,
+    ): BackendResolution {
         if (preferredBackend != null &&
             preferredBackend != HyExecBackendKind.HyVm &&
             preferredBackend != HyExecBackendKind.HyExtBridge
@@ -989,6 +1009,13 @@ class HyCliInstaller(
                         "Use HyVm or HyExtBridge.",
                 ),
             )
+        }
+
+        if (entry.runtimeKind == HyCliRuntimeKind.NativeLinuxTerminal) {
+            if (vmSupportsNativeLinuxClis && router.probe(HyExecBackendKind.HyVm) is HyBackendStatus.Available) {
+                return BackendResolution.Selected(HyExecBackendKind.HyVm)
+            }
+            return BackendResolution.Failed(nativeRuntimeRequired(entry))
         }
 
         val candidates = if (preferredBackend == HyExecBackendKind.HyExtBridge) {
