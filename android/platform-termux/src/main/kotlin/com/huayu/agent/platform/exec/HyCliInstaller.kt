@@ -957,7 +957,7 @@ class HyCliInstaller(
             )
             val output = parseVersion(result.stdout)
             if (result.timedOut || result.exitCode != 0 || output == null) {
-                val detail = sanitizeOutput(result.stderr).ifBlank {
+                val detail = sanitizeOutput(result.stderr).ifBlank { sanitizeOutput(result.stdout) }.take(240).ifBlank {
                     if (result.timedOut) "Node verification timed out" else "No valid version (exit=${result.exitCode})"
                 }
                 return HyCliStatus.Error(entry.id, HyCliError(HyCliErrorCode.VERIFICATION_FAILED, detail, result.exitCode))

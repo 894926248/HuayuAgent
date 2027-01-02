@@ -14,6 +14,21 @@ class HyNodeRunnerTest {
     @get:Rule val folder = TemporaryFolder()
     private val cwd get() = folder.root.absolutePath
 
+    @Test fun `only a disconnected runner uses a valid exit sidecar`() {
+        val status = folder.newFile()
+        for (text in listOf("", "-1", "256", "bad")) {
+            status.writeText(text)
+            assertEquals(125, status.resolveNodeExit(125))
+        }
+        for (code in listOf(0, 1, 255)) {
+            status.writeText(code.toString())
+            assertEquals(code, status.resolveNodeExit(125))
+            assertEquals(17, status.resolveNodeExit(17))
+        }
+        assertTrue(status.delete())
+        assertEquals(125, status.resolveNodeExit(125))
+    }
+
     @Test fun `output reads only the bounded byte prefix`() {
         val file = folder.newFile()
         file.writeText("花雨abc")

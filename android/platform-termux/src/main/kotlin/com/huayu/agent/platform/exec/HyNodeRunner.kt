@@ -72,6 +72,14 @@ internal fun File.readNodeOutput(limit: Int = HyExecRequest.DEFAULT_MAX_OUTPUT_B
         String(bytes, 0, used, Charsets.UTF_8)
     }
 
+internal fun File.resolveNodeExit(code: Int): Int {
+    if (code != 125 || !isFile) return code
+    // A crash or interrupted write is not evidence of a successful exit.
+    val text = readNodeOutput(4)
+    if (text.length !in 1..3 || text.any { it !in '0'..'9' }) return code
+    return text.toInt().takeIf { it <= 255 } ?: code
+}
+
 private class NodeBinding(private val context: Context) {
     suspend fun execute(request: HyNodeRequest): HyNodeResult? = withContext(Dispatchers.IO) {
         val stdout = File.createTempFile("hy-node-out", null, context.cacheDir)
@@ -85,8 +93,13 @@ private class NodeBinding(private val context: Context) {
                     putString("stdout", stdout.path)
                     putString("stderr", stderr.path)
                 }
-                val code = invoke(payload) ?: return@withContext null
-                HyNodeResult(code, stdout.readNodeOutput(), stderr.readNodeOutput(), false)
+                val status = File(stdout.path + ".exit")
+                try {
+                    val code = invoke(payload) ?: return@withContext null
+                    HyNodeResult(status.resolveNodeExit(code), stdout.readNodeOutput(), stderr.readNodeOutput(), false)
+                } finally {
+                    Files.deleteIfExists(status.toPath())
+                }
             } finally {
                 Files.deleteIfExists(stderr.toPath())
             }
@@ -106,7 +119,7 @@ private class NodeBinding(private val context: Context) {
 
             override fun onServiceDisconnected(name: ComponentName) {
                 connected.complete(null)
-                result.complete(125) // Process died without returning from node::Start.
+                result.complete(125) // Recover process.exit status after disconnect, if recorded.
                 disconnected.complete(Unit)
             }
 
