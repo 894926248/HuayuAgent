@@ -248,6 +248,27 @@ class HyCliInstallerTest {
     }
 
     @Test
+    fun nativeBridgeLifecycleAndDisconnectedFallback() = runTest {
+        val vm = FakeBackend(HyExecBackendKind.HyVm)
+        val fixture = BridgeFixture(tempDir.newFolder())
+        val installer = HyCliInstaller(HyExecRouter(listOf(vm)), tempDir.newFolder(), linuxBridge = fixture.client)
+        fixture.use {
+            val installed = installer.install("agy") as HyCliInstallState.Installed
+            assertEquals(HyExecBackendKind.HyExtBridge, installed.metadata.backend)
+            assertEquals("agy 2.1", installer.loadMetadata("agy")!!.version)
+            assertEquals("agy 2.1", (installer.checkStatus("agy") as HyCliStatus.Installed).version)
+            assertTrue(installer.upgrade("agy") is HyCliInstallState.Installed)
+            assertTrue(installer.uninstall("agy") is HyCliUninstallResult.Success)
+            assertNull(installer.loadMetadata("agy"))
+        }
+        val failure = installer.install("agy") as HyCliInstallState.Failed
+        assertTrue(failure.error.message.startsWith("NATIVE_LINUX_TERMINAL_REQUIRED"))
+        assertTrue(installer.checkStatus("agy") is HyCliStatus.MissingRuntime)
+        assertTrue(installer.uninstall("agy") is HyCliUninstallResult.Failed)
+        assertTrue(vm.requests.isEmpty())
+    }
+
+    @Test
     fun nativeClisNeverRunThroughEmbeddedNodeMicrodroidOrExternalApps() = runTest {
         val vm = FakeBackend(HyExecBackendKind.HyVm, HyBackendStatus.Available("hyvm-avf/1"))
         val bridge = FakeBackend(HyExecBackendKind.HyExtBridge)

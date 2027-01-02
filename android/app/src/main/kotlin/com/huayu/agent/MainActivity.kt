@@ -548,16 +548,46 @@ private fun HuayuAgentShell(
                                     false
                                 }
                             }
-                            val channel = "Gemini CLI"
+                            var agyReady by remember { mutableStateOf(false) }
+                            LaunchedEffect(app.linuxBridge) {
+                                agyReady = try {
+                                    withContext(Dispatchers.IO) {
+                                        app.linuxBridge.endpoint() != null && app.linuxBridge.health().let {
+                                            it.ok && "agy" in it.installed
+                                        }
+                                    }
+                                } catch (_: java.io.IOException) {
+                                    false // Offline endpoints are not selectable.
+                                }
+                            }
+                            val channel = "CLI"
                             ChatWorkbenchScreen(
                                 rpcClient = app.rpcClient,
                                 cliChannel = channel,
-                                cliModels = if (!ready) emptyList() else listOf(
-                                    ModelOption(channel, "gemini-cli-auto", stringResource(R.string.app_gemini_auto)),
-                                    ModelOption(channel, "gemini-2.5-pro", stringResource(R.string.app_gemini_pro)),
-                                    ModelOption(channel, "gemini-2.5-flash", stringResource(R.string.app_gemini_flash)),
-                                ),
-                                sendCliPrompt = { model, text ->
+                                cliModels = buildList {
+                                    if (ready) {
+                                        add(ModelOption(channel, "gemini-cli-auto", stringResource(R.string.app_gemini_auto)))
+                                        add(ModelOption(channel, "gemini-2.5-pro", stringResource(R.string.app_gemini_pro)))
+                                        add(ModelOption(channel, "gemini-2.5-flash", stringResource(R.string.app_gemini_flash)))
+                                    }
+                                    if (agyReady) add(ModelOption(channel, "agy-auto", stringResource(R.string.app_agy_auto)))
+                                },
+                                sendCliPrompt = send@{ model, text ->
+                                    if (model == "agy-auto") {
+                                        return@send try {
+                                            val result = withContext(Dispatchers.IO) { app.linuxBridge.runPrompt("agy", text) }
+                                            when {
+                                                !result.ok -> context.getString(R.string.app_agy_failed, result.exitCode) +
+                                                    "\n" + result.stderr.trim().take(280)
+                                                result.stdout.isBlank() -> context.getString(R.string.app_agy_empty)
+                                                else -> result.stdout.trim()
+                                            }
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                            context.getString(R.string.app_linux_bridge_error)
+                                        }
+                                    }
                                     try {
                                         val result = app.cliSessions.runPrompt(
                                             cliId = "gemini", prompt = text, timeoutMs = 120_000L,

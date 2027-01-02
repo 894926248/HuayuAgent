@@ -86,6 +86,7 @@ import android.content.Intent
 import android.net.Uri
 import java.io.File
 import com.huayu.agent.platform.exec.HyCliRuntimeKind
+import com.huayu.agent.platform.exec.HyLinuxBridgeClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -539,6 +540,7 @@ internal fun CliDetailActionSheet(
     onDismiss: () -> Unit,
 ) {
     var detailsExpanded by remember(entry.id) { mutableStateOf(false) }
+    var bridgeReady by remember(entry.id) { mutableStateOf(entry.runtimeKind != HyCliRuntimeKind.NativeLinuxTerminal) }
     val installedVersion = rowState.installedVersion
     val (badgeText, badgeTone) = cliBadgeForState(rowState)
     val animatedProgress by animateFloatAsState(
@@ -618,7 +620,9 @@ internal fun CliDetailActionSheet(
                 }
             }
 
-            if (rowState.missingRuntime) {
+            if (entry.runtimeKind == HyCliRuntimeKind.NativeLinuxTerminal) {
+                LinuxBridgeCard(entry.id, rowState.isBusy, bridgeReady, onCheckStatus) { bridgeReady = it }
+            } else if (rowState.missingRuntime) {
                 Surface(
                     color = DawnPalette.warningSoft(),
                     shape = RoundedCornerShape(DawnCorners.tile),
@@ -675,14 +679,14 @@ internal fun CliDetailActionSheet(
                     if (installedVersion != null) {
                         DawnActionButton(
                             text = stringResource(R.string.app_cli_action_upgrade),
-                            enabled = !rowState.isBusy,
+                            enabled = bridgeReady && !rowState.isBusy,
                             onClick = onUpgrade,
                             modifier = Modifier.weight(1f),
                         )
                     } else {
                         DawnActionButton(
                             text = stringResource(R.string.app_cli_action_install),
-                            enabled = !rowState.isBusy,
+                            enabled = bridgeReady && !rowState.isBusy,
                             onClick = onInstall,
                             modifier = Modifier.weight(1f),
                         )
@@ -690,7 +694,7 @@ internal fun CliDetailActionSheet(
                     DawnGhostButton(
                         text = stringResource(R.string.app_cli_action_check),
                         loading = rowState.checking,
-                        enabled = !rowState.isBusy,
+                        enabled = bridgeReady && !rowState.isBusy,
                         onClick = onCheckStatus,
                         modifier = Modifier.weight(1f),
                     )
@@ -700,7 +704,7 @@ internal fun CliDetailActionSheet(
                     DawnDestructiveButton(
                         text = stringResource(R.string.app_cli_action_uninstall),
                         loading = rowState.uninstalling,
-                        enabled = !rowState.isBusy,
+                        enabled = bridgeReady && !rowState.isBusy,
                         onClick = onUninstall,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -765,6 +769,69 @@ internal fun CliDetailActionSheet(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LinuxBridgeCard(
+    cliId: String, busy: Boolean, ready: Boolean, refreshStatus: () -> Unit, onReady: (Boolean) -> Unit,
+) {
+    val client = (LocalContext.current.applicationContext as HuayuAgentApplication).linuxBridge
+    val scope = rememberCoroutineScope()
+    var endpoint by remember { mutableStateOf(HyLinuxBridgeClient.DEFAULT_ENDPOINT) }
+    // Never serialize the decrypted token in Activity state.
+    var token by remember { mutableStateOf("") }
+    var checking by remember { mutableStateOf(true) }
+    var failed by remember { mutableStateOf(false) }
+    suspend fun probe(initial: Boolean) {
+        checking = true
+        failed = false
+        onReady(false)
+        try {
+            if (initial) {
+                val saved = withContext(Dispatchers.IO) { client.endpoint() }
+                endpoint = saved ?: HyLinuxBridgeClient.DEFAULT_ENDPOINT
+                token = withContext(Dispatchers.IO) { client.setupToken(endpoint) }
+                if (saved == null) return
+            }
+            if (token.isEmpty()) token = withContext(Dispatchers.IO) { client.setupToken(endpoint) }
+            val ok = withContext(Dispatchers.IO) {
+                if (initial) client.health().ok else client.testAndConfigure(endpoint, token).ok
+            }
+            onReady(ok)
+            failed = !ok
+            if (ok && !initial) refreshStatus()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failed = true
+        } finally {
+            checking = false
+        }
+    }
+    LaunchedEffect(client) { probe(true) }
+    DawnSectionGroup {
+        DawnListRow(title = stringResource(R.string.app_linux_bridge), trailing = {
+            DawnStatusBadge(
+                text = stringResource(if (ready) R.string.app_linux_bridge_up else R.string.app_linux_bridge_down),
+                tone = if (ready) DawnBadgeTone.Success else DawnBadgeTone.Neutral,
+            )
+        })
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            DawnTextField(endpoint, {
+                endpoint = it.trim()
+                token = "" // Never offer a different host the previous credential.
+                onReady(false)
+                failed = false
+            }, label = stringResource(R.string.app_linux_bridge_endpoint), enabled = !busy && !checking)
+            DawnTextField(token, { token = it; onReady(false); failed = false },
+                label = stringResource(R.string.app_linux_bridge_token), isPassword = true,
+                enabled = !busy && !checking, supportingText = stringResource(R.string.app_linux_bridge_setup, cliId))
+            if (failed) DawnInlineErrorBanner(message = stringResource(R.string.app_linux_bridge_error), onDismiss = { failed = false })
+            DawnGhostButton(text = stringResource(R.string.app_linux_bridge_test), loading = checking,
+                enabled = !busy && !checking, modifier = Modifier.fillMaxWidth(),
+                onClick = { scope.launch { probe(false) } })
         }
     }
 }
