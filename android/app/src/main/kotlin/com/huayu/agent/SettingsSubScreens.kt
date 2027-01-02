@@ -77,6 +77,13 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.huayu.agent.platform.exec.AccountRecord
 import com.huayu.agent.platform.exec.HyCliAccountStore
+import com.huayu.agent.platform.exec.HyGeminiOAuthManager
+import com.huayu.agent.platform.exec.HyGeminiOAuthManager.State as OAuthState
+import com.huayu.agent.platform.exec.HyNodeRunner
+import com.huayu.agent.platform.exec.HyNpmRegistryInstaller
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import java.io.File
 import com.huayu.agent.platform.exec.HyCliRuntimeKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -700,7 +707,8 @@ internal fun CliDetailActionSheet(
             }
 
             if (entry.runtimeKind == HyCliRuntimeKind.EmbeddedNode) {
-                CliAccountSection(entry.id)
+                CliCredentialSection(entry.id, oauth = true)
+                CliCredentialSection(entry.id, oauth = false)
             }
 
             DawnSectionGroup {
@@ -763,11 +771,12 @@ internal fun CliDetailActionSheet(
 internal val LocalCliAccounts = staticCompositionLocalOf<HyCliAccountStore> { error("Missing CLI account store") }
 
 @Composable
-private fun CliAccountSection(cliId: String) {
+private fun CliCredentialSection(cliId: String, oauth: Boolean) {
     val store = LocalCliAccounts.current
     val revision by store.changes.collectAsState()
     val scope = rememberCoroutineScope()
     var records by remember(cliId) { mutableStateOf(emptyList<AccountRecord>()) }
+    var present by remember(cliId) { mutableStateOf(emptySet<String>()) }
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     var adding by remember(cliId) { mutableStateOf(false) }
     var removing by remember(cliId) { mutableStateOf<AccountRecord?>(null) }
@@ -777,7 +786,12 @@ private fun CliAccountSection(cliId: String) {
 
     LaunchedEffect(cliId, revision) {
         try {
-            records = withContext(Dispatchers.IO) { store.list(cliId) }
+            val (rows, credentials) = withContext(Dispatchers.IO) {
+                val rows = if (oauth) store.listAccounts(cliId) else store.listApiKeys(cliId)
+                rows to rows.filter(store::hasOAuthCredentials).map { it.id }.toSet()
+            }
+            records = rows
+            present = credentials
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -811,7 +825,8 @@ private fun CliAccountSection(cliId: String) {
         }
     }
 
-    Text(stringResource(R.string.app_cli_accounts), style = DawnTextStyles.body, color = DawnPalette.textPrimary())
+    Text(stringResource(if (oauth) R.string.app_cli_accounts else R.string.app_cli_keys),
+        style = DawnTextStyles.body, color = DawnPalette.textPrimary())
     if (error != null && !adding && removing == null) {
         DawnInlineErrorBanner(message = error, onDismiss = { failed = false })
     }
@@ -822,7 +837,14 @@ private fun CliAccountSection(cliId: String) {
                 if (record.active) DawnStatusBadge(stringResource(R.string.app_cli_active), DawnBadgeTone.Success)
                 if (record.cooling(now)) DawnStatusBadge(stringResource(R.string.app_cli_cooling), DawnBadgeTone.Warning)
             }
-            DawnSwitchRow(
+            if (oauth && cliId == "gemini") {
+                val ready = record.id in present
+                Box(Modifier.padding(horizontal = 14.dp)) {
+                    DawnStatusBadge(stringResource(if (ready) R.string.app_cli_present else R.string.app_cli_missing),
+                        if (ready) DawnBadgeTone.Success else DawnBadgeTone.Warning)
+                }
+            }
+            if (!oauth) DawnSwitchRow(
                 title = stringResource(R.string.app_cli_rotate), checked = record.autoRotateOnQuota, enabled = !busy,
                 onCheckedChange = { enabled -> update { store.setAutoRotate(record.id, enabled) } },
             )
@@ -838,11 +860,14 @@ private fun CliAccountSection(cliId: String) {
             }
         }
     }
-    if (records.isNotEmpty()) Text(
+    if (!oauth && records.isNotEmpty()) Text(
         stringResource(R.string.app_cli_rotate_hint), style = DawnTextStyles.captionText, color = DawnPalette.textSecondary(),
     )
+    if (oauth && cliId != "gemini") Text(stringResource(R.string.app_cli_oauth_unavailable),
+        style = DawnTextStyles.captionText, color = DawnPalette.textSecondary())
     DawnGhostButton(
-        text = stringResource(R.string.app_cli_add_account), enabled = !busy, modifier = Modifier.fillMaxWidth(),
+        text = stringResource(if (oauth) R.string.app_cli_add_account else R.string.app_cli_add_key),
+        enabled = !busy && (!oauth || cliId == "gemini"), modifier = Modifier.fillMaxWidth(),
         onClick = { failed = false; adding = true },
     )
     removing?.let { record ->
@@ -850,16 +875,18 @@ private fun CliAccountSection(cliId: String) {
             onDismissRequest = { if (!busy) { removing = null; failed = false } },
             title = record.label, confirmLabel = stringResource(R.string.app_cli_remove), destructive = true,
             onConfirm = { update { store.remove(record.id) } }, confirmLoading = busy, errorMessage = error,
-        ) { Text(stringResource(R.string.app_cli_remove_confirm), style = DawnTextStyles.body, color = DawnPalette.textPrimary()) }
+        ) { Text(stringResource(if (oauth) R.string.app_cli_remove_confirm else R.string.app_cli_remove_key),
+            style = DawnTextStyles.body, color = DawnPalette.textPrimary()) }
     }
-    if (adding) {
+    if (adding && oauth) GeminiLoginDialog(store) { adding = false }
+    if (adding && !oauth) {
         // Intentionally not rememberSaveable: credentials must never enter saved instance state.
         var label by remember { mutableStateOf("") }
         var secret by remember { mutableStateOf("") }
         DawnDialog(
             onDismissRequest = { if (!busy) { adding = false; failed = false } },
             properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
-            title = stringResource(R.string.app_cli_add_account), confirmLabel = stringResource(R.string.app_cli_save_account),
+            title = stringResource(R.string.app_cli_add_key), confirmLabel = stringResource(R.string.app_cli_save_key),
             confirmEnabled = label.isNotBlank() && secret.isNotBlank() && secret.trim() !in label && !busy,
             confirmLoading = busy, errorMessage = error,
             onConfirm = {
@@ -868,12 +895,52 @@ private fun CliAccountSection(cliId: String) {
                 update { store.addApiKey(cliId, name, key) }
             },
         ) {
-            DawnTextField(label, { label = it.take(80) }, stringResource(R.string.app_cli_account_label), enabled = !busy)
+            DawnTextField(label, { label = it.take(80) }, stringResource(R.string.app_cli_key_label), enabled = !busy)
             DawnTextField(
                 secret, { secret = it }, stringResource(R.string.app_cli_api_key), enabled = !busy, isPassword = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             )
         }
+    }
+}
+
+@Composable
+private fun GeminiLoginDialog(store: HyCliAccountStore, dismiss: () -> Unit) {
+    val context = LocalContext.current.applicationContext
+    val browser = LocalUriHandler.current
+    val manager = remember(store) {
+        HyGeminiOAuthManager(store, HyNodeRunner(context),
+            HyNpmRegistryInstaller(installRootDir = File(context.filesDir, "hyruntime/cli")))
+    }
+    val scope = rememberCoroutineScope()
+    val state by manager.state.collectAsState()
+    var label by remember { mutableStateOf("") }
+    var browserFailed by remember { mutableStateOf(false) }
+    val waiting = state as? OAuthState.WaitingBrowserAuth
+    val failure = state as? OAuthState.Failed
+    val editable = state == OAuthState.Idle || failure != null
+    LaunchedEffect(state) { if (state is OAuthState.SignedIn) dismiss() }
+    DawnDialog(
+        onDismissRequest = { manager.cancel(); dismiss() },
+        title = stringResource(R.string.app_cli_add_account),
+        confirmLabel = stringResource(if (waiting == null) R.string.app_cli_sign_in else R.string.app_cli_open_browser),
+        confirmEnabled = (editable && label.isNotBlank()) || waiting != null,
+        errorMessage = when {
+            failure?.redactedMessage == HyGeminiOAuthManager.OAUTH_INTERACTIVE_TTY_REQUIRED -> stringResource(R.string.app_cli_tty)
+            failure != null -> stringResource(R.string.app_cli_oauth_failed)
+            browserFailed -> stringResource(R.string.app_cli_browser_failed)
+            else -> null
+        },
+        onConfirm = {
+            browserFailed = false
+            if (waiting != null) {
+                try { browser.openUri(waiting.authUrl) } catch (_: IllegalArgumentException) { browserFailed = true }
+            } else scope.launch { manager.signIn(label) }
+        },
+    ) {
+        DawnTextField(label, { label = it.take(80) }, stringResource(R.string.app_cli_account_label), enabled = editable)
+        if (!editable) Text(stringResource(if (waiting == null) R.string.app_cli_verifying else R.string.app_cli_browser_hint),
+            style = DawnTextStyles.captionText, color = DawnPalette.textSecondary())
     }
 }
 
