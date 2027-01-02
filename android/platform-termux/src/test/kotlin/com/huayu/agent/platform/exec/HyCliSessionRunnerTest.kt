@@ -33,6 +33,22 @@ class HyCliSessionRunnerTest {
         assertNull(result.rotatedFromAccountId)
     }
 
+    @Test fun trustsOnlyGeminiHomeAndPreservesExistingDecision() = runBlocking {
+        val home = accounts.addOAuthHome("gemini", "work").isolatedHomeDir
+        val trust = File(home, ".gemini/trustedFolders.json")
+        val path = home.canonicalPath.replace("\\", "\\\\")
+        val session = runner {
+            assertTrue(trust.isFile)
+            HyNodeResult(55, "", "Folder not trusted\nAuthorization: Bearer secret", false)
+        }
+        val failure = session.runPrompt("gemini", "hello", 5000)
+        assertEquals("Folder not trusted\n[REDACTED]", failure.stderr)
+        assertEquals("""{"$path":"TRUST_FOLDER"}""", trust.readText())
+        trust.writeText("{}")
+        session.runPrompt("gemini", "hello", 5000)
+        assertEquals("{}", trust.readText())
+    }
+
     @Test fun geminiModelIsPreservedAcrossQuotaRotation() = runBlocking {
         accounts.addApiKey("gemini", "first", "key-a", true)
         accounts.addApiKey("gemini", "second", "key-b", true)

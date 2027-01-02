@@ -565,7 +565,11 @@ private fun HuayuAgentShell(
                                         )
                                         val reply = when {
                                             result.exitCode == 124 -> context.getString(R.string.app_gemini_timeout)
-                                            result.exitCode != 0 -> context.getString(R.string.app_gemini_failed, result.exitCode)
+                                            result.exitCode != 0 -> {
+                                                val base = context.getString(R.string.app_gemini_failed, result.exitCode)
+                                                val detail = result.stderr.trim().take(280)
+                                                if (detail.isBlank()) base else "$base\n$detail"
+                                            }
                                             result.stdout.isBlank() -> context.getString(R.string.app_gemini_empty)
                                             else -> result.stdout.trim()
                                         }
