@@ -155,6 +155,9 @@
     <string name="app_cli_status_failed">失败</string>
     <string name="app_cli_status_cancelled">已取消</string>
     <string name="app_cli_status_missing_runtime">需先安装环境</string>
+    <string name="app_cli_runtime_node22">内置 Node 22</string>
+    <string name="app_cli_runtime_native_binary">原生二进制</string>
+    <string name="app_cli_error_native_linux_terminal_required">此工具为原生二进制程序，需在 Android 17 官方 Linux 终端中运行（系统禁止从应用数据目录直接执行）。</string>
     <string name="app_cli_action_plan">官方来源</string>
     <string name="app_cli_action_install">安装</string>
     <string name="app_cli_action_upgrade">升级</string>

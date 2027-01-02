@@ -155,6 +155,9 @@
     <string name="app_cli_status_failed">Failed</string>
     <string name="app_cli_status_cancelled">Cancelled</string>
     <string name="app_cli_status_missing_runtime">Needs runtime</string>
+    <string name="app_cli_runtime_node22">Built-in Node 22</string>
+    <string name="app_cli_runtime_native_binary">Native Binary</string>
+    <string name="app_cli_error_native_linux_terminal_required">This tool is a native binary and requires the official Android 17 Linux Terminal to run (Android blocks executing binaries directly from app data directories).</string>
     <string name="app_cli_action_plan">Official source</string>
     <string name="app_cli_action_install">Install</string>
     <string name="app_cli_action_upgrade">Upgrade</string>
