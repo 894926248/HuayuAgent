@@ -82,7 +82,8 @@ import com.huayu.agent.platform.exec.HyGeminiOAuthManager.State as OAuthState
 import com.huayu.agent.platform.exec.HyNodeRunner
 import com.huayu.agent.platform.exec.HyNpmRegistryInstaller
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
+import android.content.Intent
+import android.net.Uri
 import java.io.File
 import com.huayu.agent.platform.exec.HyCliRuntimeKind
 import kotlinx.coroutines.CancellationException
@@ -867,7 +868,7 @@ private fun CliCredentialSection(cliId: String, oauth: Boolean) {
         style = DawnTextStyles.captionText, color = DawnPalette.textSecondary())
     DawnGhostButton(
         text = stringResource(if (oauth) R.string.app_cli_add_account else R.string.app_cli_add_key),
-        enabled = !busy && (!oauth || cliId == "gemini"), modifier = Modifier.fillMaxWidth(),
+        enabled = !busy && !adding && (!oauth || cliId == "gemini"), modifier = Modifier.fillMaxWidth(),
         onClick = { failed = false; adding = true },
     )
     removing?.let { record ->
@@ -878,7 +879,7 @@ private fun CliCredentialSection(cliId: String, oauth: Boolean) {
         ) { Text(stringResource(if (oauth) R.string.app_cli_remove_confirm else R.string.app_cli_remove_key),
             style = DawnTextStyles.body, color = DawnPalette.textPrimary()) }
     }
-    if (adding && oauth) GeminiLoginDialog(store) { adding = false }
+    if (adding && oauth) GeminiLoginStatus(store, records.size + 1) { adding = false }
     if (adding && !oauth) {
         // Intentionally not rememberSaveable: credentials must never enter saved instance state.
         var label by remember { mutableStateOf("") }
@@ -905,42 +906,47 @@ private fun CliCredentialSection(cliId: String, oauth: Boolean) {
 }
 
 @Composable
-private fun GeminiLoginDialog(store: HyCliAccountStore, dismiss: () -> Unit) {
+private fun GeminiLoginStatus(store: HyCliAccountStore, number: Int, dismiss: () -> Unit) {
     val context = LocalContext.current.applicationContext
-    val browser = LocalUriHandler.current
     val manager = remember(store) {
         HyGeminiOAuthManager(store, HyNodeRunner(context),
             HyNpmRegistryInstaller(installRootDir = File(context.filesDir, "hyruntime/cli")))
     }
-    val scope = rememberCoroutineScope()
     val state by manager.state.collectAsState()
-    var label by remember { mutableStateOf("") }
     var browserFailed by remember { mutableStateOf(false) }
     val waiting = state as? OAuthState.WaitingBrowserAuth
     val failure = state as? OAuthState.Failed
-    val editable = state == OAuthState.Idle || failure != null
-    LaunchedEffect(state) { if (state is OAuthState.SignedIn) dismiss() }
-    DawnDialog(
-        onDismissRequest = { manager.cancel(); dismiss() },
-        title = stringResource(R.string.app_cli_add_account),
-        confirmLabel = stringResource(if (waiting == null) R.string.app_cli_sign_in else R.string.app_cli_open_browser),
-        confirmEnabled = (editable && label.isNotBlank()) || waiting != null,
-        errorMessage = when {
-            failure?.redactedMessage == HyGeminiOAuthManager.OAUTH_INTERACTIVE_TTY_REQUIRED -> stringResource(R.string.app_cli_tty)
-            failure != null -> stringResource(R.string.app_cli_oauth_failed)
-            browserFailed -> stringResource(R.string.app_cli_browser_failed)
-            else -> null
-        },
-        onConfirm = {
+    fun openBrowser(url: String) {
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             browserFailed = false
-            if (waiting != null) {
-                try { browser.openUri(waiting.authUrl) } catch (_: IllegalArgumentException) { browserFailed = true }
-            } else scope.launch { manager.signIn(label) }
-        },
-    ) {
-        DawnTextField(label, { label = it.take(80) }, stringResource(R.string.app_cli_account_label), enabled = editable)
-        if (!editable) Text(stringResource(if (waiting == null) R.string.app_cli_verifying else R.string.app_cli_browser_hint),
-            style = DawnTextStyles.captionText, color = DawnPalette.textSecondary())
+        } catch (_: android.content.ActivityNotFoundException) {
+            browserFailed = true
+        } catch (_: SecurityException) {
+            browserFailed = true
+        }
+    }
+    LaunchedEffect(manager) { manager.signIn("Google $number") }
+    LaunchedEffect(state) {
+        waiting?.let { openBrowser(it.authUrl) }
+        // finishGeminiLogin and setActive publish store.changes to the account list.
+        if (state is OAuthState.SignedIn) dismiss()
+    }
+    if (failure != null) {
+        DawnInlineErrorBanner(message = if (failure.redactedMessage == "OAUTH_LOGIN_FAILED")
+            stringResource(R.string.app_cli_oauth_failed)
+        else stringResource(R.string.app_cli_oauth_exit, failure.redactedMessage), onDismiss = dismiss)
+        return
+    }
+    Text(stringResource(if (waiting == null) R.string.app_cli_verifying else R.string.app_cli_browser_hint),
+        style = DawnTextStyles.body, color = DawnPalette.textPrimary())
+    if (browserFailed) DawnInlineErrorBanner(message = stringResource(R.string.app_cli_browser_failed),
+        onDismiss = { browserFailed = false })
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (waiting != null) DawnGhostButton(text = stringResource(R.string.app_cli_open_browser),
+            modifier = Modifier.weight(1f), onClick = { openBrowser(waiting.authUrl) })
+        DawnGhostButton(text = stringResource(R.string.app_cli_action_cancel), modifier = Modifier.weight(1f),
+            onClick = { manager.cancel(); dismiss() })
     }
 }
 

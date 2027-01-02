@@ -232,9 +232,9 @@
     <string name="app_cli_oauth_unavailable">OAuth sign-in is not available for this CLI yet.</string>
     <string name="app_cli_sign_in">Sign in with Google</string>
     <string name="app_cli_open_browser">Open browser</string>
-    <string name="app_cli_browser_hint">Complete Google sign-in in your browser, then return here.</string>
+    <string name="app_cli_browser_hint">Complete Google authorization in your browser, then return here. You have 3 minutes to sign in.</string>
     <string name="app_cli_verifying">Waiting for Gemini CLI to confirm sign-in…</string>
-    <string name="app_cli_tty">Gemini CLI did not save credentials. This version may require an interactive terminal (OAUTH_INTERACTIVE_TTY_REQUIRED).</string>
+    <string name="app_cli_oauth_exit">Gemini CLI did not save credentials (%1$s). Try adding the account again.</string>
     <string name="app_cli_oauth_failed">Could not start sign-in. Check that Gemini CLI is installed and try again.</string>
     <string name="app_cli_browser_failed">No browser could open the Google sign-in page.</string>
     <string name="app_cli_account_label">Account name</string>
