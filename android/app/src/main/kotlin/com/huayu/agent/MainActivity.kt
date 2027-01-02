@@ -181,6 +181,7 @@ class MainActivity : ComponentActivity() {
 
             val view = LocalView.current
             CompositionLocalProvider(
+                LocalCliAccounts provides app.cliAccounts,
                 LocalContext provides localizedContext,
                 LocalConfiguration provides localizedContext.resources.configuration,
             ) {

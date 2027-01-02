@@ -222,4 +222,17 @@
     <string name="app_keepalive_done">Done</string>
 
     <string name="app_browser_close">Back</string>
+    <string name="app_cli_accounts">Accounts &amp; Sign-in</string>
+    <string name="app_cli_add_account">Add API Key account</string>
+    <string name="app_cli_account_label">Account name</string>
+    <string name="app_cli_api_key">API Key</string>
+    <string name="app_cli_save_account">Save account</string>
+    <string name="app_cli_active">Active</string>
+    <string name="app_cli_cooling">Cooling down</string>
+    <string name="app_cli_make_active">Set active</string>
+    <string name="app_cli_remove">Remove</string>
+    <string name="app_cli_remove_confirm">Remove this account, its key and all files in its private HOME?</string>
+    <string name="app_cli_rotate">Rotate when quota runs out</string>
+    <string name="app_cli_rotate_hint">Enable on at least two accounts. Only a failed request triggers a switch.</string>
+    <string name="app_cli_account_error">Could not access the account. Check the details and try again.</string>
 </resources>

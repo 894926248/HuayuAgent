@@ -67,6 +67,22 @@ import com.huayu.agent.platform.exec.HyCliStatus
 import com.huayu.agent.platform.exec.HyExecBackendKind
 import com.huayu.agent.platform.hyzuku.PrivilegeSnapshot
 import com.huayu.agent.platform.keepalive.KeepAliveGuideStep
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
+import com.huayu.agent.platform.exec.AccountRecord
+import com.huayu.agent.platform.exec.HyCliAccountStore
+import com.huayu.agent.platform.exec.HyCliRuntimeKind
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 internal enum class UpdateChannelChoice {
@@ -683,6 +699,10 @@ internal fun CliDetailActionSheet(
                 }
             }
 
+            if (entry.runtimeKind == HyCliRuntimeKind.EmbeddedNode) {
+                CliAccountSection(entry.id)
+            }
+
             DawnSectionGroup {
                 DawnListRow(
                     title = stringResource(R.string.app_cli_action_plan),
@@ -736,6 +756,123 @@ internal fun CliDetailActionSheet(
                     }
                 }
             }
+        }
+    }
+}
+
+internal val LocalCliAccounts = staticCompositionLocalOf<HyCliAccountStore> { error("Missing CLI account store") }
+
+@Composable
+private fun CliAccountSection(cliId: String) {
+    val store = LocalCliAccounts.current
+    val revision by store.changes.collectAsState()
+    val scope = rememberCoroutineScope()
+    var records by remember(cliId) { mutableStateOf(emptyList<AccountRecord>()) }
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    var adding by remember(cliId) { mutableStateOf(false) }
+    var removing by remember(cliId) { mutableStateOf<AccountRecord?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val error = if (failed) stringResource(R.string.app_cli_account_error) else null
+
+    LaunchedEffect(cliId, revision) {
+        try {
+            records = withContext(Dispatchers.IO) { store.list(cliId) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failed = true
+            return@LaunchedEffect
+        }
+        now = System.currentTimeMillis()
+        for (expiry in records.mapNotNull { it.cooldownUntilEpochMs }.distinct().sorted()) {
+            if (expiry > now) {
+                delay(expiry - now)
+                now = System.currentTimeMillis()
+            }
+        }
+    }
+
+    fun update(action: () -> Unit) {
+        busy = true
+        failed = false
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { action() }
+                adding = false
+                removing = null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                failed = true // Never expose vault exceptions or user input in diagnostics.
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    Text(stringResource(R.string.app_cli_accounts), style = DawnTextStyles.body, color = DawnPalette.textPrimary())
+    if (error != null && !adding && removing == null) {
+        DawnInlineErrorBanner(message = error, onDismiss = { failed = false })
+    }
+    for (record in records) {
+        DawnSectionGroup {
+            Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(record.label, Modifier.weight(1f), style = DawnTextStyles.body, color = DawnPalette.textPrimary())
+                if (record.active) DawnStatusBadge(stringResource(R.string.app_cli_active), DawnBadgeTone.Success)
+                if (record.cooling(now)) DawnStatusBadge(stringResource(R.string.app_cli_cooling), DawnBadgeTone.Warning)
+            }
+            DawnSwitchRow(
+                title = stringResource(R.string.app_cli_rotate), checked = record.autoRotateOnQuota, enabled = !busy,
+                onCheckedChange = { enabled -> update { store.setAutoRotate(record.id, enabled) } },
+            )
+            Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!record.active) DawnGhostButton(
+                    text = stringResource(R.string.app_cli_make_active), enabled = !busy, modifier = Modifier.weight(1f),
+                    onClick = { update { store.setActive(record.id) } },
+                )
+                DawnDestructiveButton(
+                    text = stringResource(R.string.app_cli_remove), enabled = !busy, modifier = Modifier.weight(1f),
+                    onClick = { failed = false; removing = record },
+                )
+            }
+        }
+    }
+    if (records.isNotEmpty()) Text(
+        stringResource(R.string.app_cli_rotate_hint), style = DawnTextStyles.captionText, color = DawnPalette.textSecondary(),
+    )
+    DawnGhostButton(
+        text = stringResource(R.string.app_cli_add_account), enabled = !busy, modifier = Modifier.fillMaxWidth(),
+        onClick = { failed = false; adding = true },
+    )
+    removing?.let { record ->
+        DawnDialog(
+            onDismissRequest = { if (!busy) { removing = null; failed = false } },
+            title = record.label, confirmLabel = stringResource(R.string.app_cli_remove), destructive = true,
+            onConfirm = { update { store.remove(record.id) } }, confirmLoading = busy, errorMessage = error,
+        ) { Text(stringResource(R.string.app_cli_remove_confirm), style = DawnTextStyles.body, color = DawnPalette.textPrimary()) }
+    }
+    if (adding) {
+        // Intentionally not rememberSaveable: credentials must never enter saved instance state.
+        var label by remember { mutableStateOf("") }
+        var secret by remember { mutableStateOf("") }
+        DawnDialog(
+            onDismissRequest = { if (!busy) { adding = false; failed = false } },
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+            title = stringResource(R.string.app_cli_add_account), confirmLabel = stringResource(R.string.app_cli_save_account),
+            confirmEnabled = label.isNotBlank() && secret.isNotBlank() && secret.trim() !in label && !busy,
+            confirmLoading = busy, errorMessage = error,
+            onConfirm = {
+                val name = label
+                val key = secret.trim()
+                update { store.addApiKey(cliId, name, key) }
+            },
+        ) {
+            DawnTextField(label, { label = it.take(80) }, stringResource(R.string.app_cli_account_label), enabled = !busy)
+            DawnTextField(
+                secret, { secret = it }, stringResource(R.string.app_cli_api_key), enabled = !busy, isPassword = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            )
         }
     }
 }
