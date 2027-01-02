@@ -1,5 +1,7 @@
 #include <jni.h>
 #include <node.h>
+#include <android/log.h>
+#include <cerrno>
 #include <fcntl.h>
 #include <unistd.h>
 #include <cstdio>
@@ -55,6 +57,46 @@ bool redirect(const std::string& path, int target) {
     close(fd);
     return success;
 }
+
+void recordExit(const std::string& path, int code) {
+    char text[4];
+    const int length = snprintf(text, sizeof(text), "%u", static_cast<unsigned>(code) & 255u);
+    const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) {
+        perror("create Node status");
+        return;
+    }
+    const ssize_t written = TEMP_FAILURE_RETRY(write(fd, text, length));
+    if (close(fd) != 0 || written != length) {
+        unlink(path.c_str());
+        fputs("Cannot write Node status\n", stderr);
+    }
+}
+
+// Bionic has no on_exit(status, ...). Install the callback on the actual Node
+// environment before running its default CLI entry point (including ESM).
+int runCli(const node::InitializationResult& init, const std::string& statusPath) {
+    std::vector<std::string> errors;
+    auto setup = node::CommonEnvironmentSetup::Create(
+        init.platform(), &errors, init.args(), init.exec_args());
+    for (const auto& error : errors) fprintf(stderr, "%s\n", error.c_str());
+    if (!setup) return 126;
+    auto* isolate = setup->isolate();
+    v8::Locker locker(isolate);
+    v8::Isolate::Scope isolateScope(isolate);
+    v8::HandleScope handles(isolate);
+    v8::Context::Scope contextScope(setup->context());
+    auto* env = setup->env();
+    node::SetProcessExitHandler(env, [&statusPath](node::Environment* current, int code) {
+        fflush(stdout);
+        fflush(stderr);
+        recordExit(statusPath, code);
+        __android_log_print(ANDROID_LOG_INFO, "HyNodeBridge", "process.exit status=%d", code);
+        node::DefaultProcessExitHandler(current, code);
+    });
+    if (node::LoadEnvironment(env, node::StartExecutionCallback{}).IsEmpty()) return 1;
+    return node::SpinEventLoop(env).FromMaybe(1);
+}
 } // namespace
 
 extern "C" JNIEXPORT jint JNICALL
@@ -69,6 +111,11 @@ Java_com_huayu_agent_platform_exec_HyNodeNative_runNode(
         perror("redirect stdout");
         return 126;
     }
+    if (setvbuf(stdout, nullptr, _IONBF, 0) != 0 || setvbuf(stderr, nullptr, _IONBF, 0) != 0) {
+        fputs("Cannot disable Node stdio buffering\n", stderr);
+        return 126;
+    }
+    const auto statusPath = out + ".exit";
     auto dir = utf8(env, cwd);
     if (env->ExceptionCheck() || chdir(dir.c_str()) != 0) {
         perror("chdir");
@@ -85,23 +132,21 @@ Java_com_huayu_agent_platform_exec_HyNodeNative_runNode(
             return 126;
         }
     }
-    // libuv may rewrite the process title in place. Finalize storage before
-    // taking pointers so even a reallocation cannot invalidate argv.
     const auto argc = env->GetArrayLength(args);
-    std::vector<char> storage;
-    std::vector<size_t> offsets;
+    std::vector<std::string> argv;
     for (jsize i = 0; i < argc; ++i) {
-        auto arg = entry(env, args, i);
+        argv.push_back(entry(env, args, i));
         if (env->ExceptionCheck()) return 126;
-        offsets.push_back(storage.size());
-        storage.insert(storage.end(), arg.begin(), arg.end());
-        storage.push_back('\0');
     }
-    std::vector<char*> argv;
-    for (auto offset : offsets) argv.push_back(storage.data() + offset);
-    argv.push_back(nullptr);
-    int code = node::Start(argc, argv.data());
+    __android_log_print(ANDROID_LOG_INFO, "HyNodeBridge", "starting Node");
+    auto init = node::InitializeOncePerProcess(argv);
+    for (const auto& error : init->errors()) fprintf(stderr, "%s\n", error.c_str());
+    int code = init->early_return() ? init->exit_code() : runCli(*init, statusPath);
+    node::TearDownOncePerProcess();
     int outStatus = fflush(stdout);
     int errStatus = fflush(stderr);
-    return outStatus == 0 && errStatus == 0 ? code : 126;
+    if (outStatus != 0 || errStatus != 0) code = 126;
+    recordExit(statusPath, code);
+    __android_log_print(ANDROID_LOG_INFO, "HyNodeBridge", "returned status=%d", code);
+    return code;
 }

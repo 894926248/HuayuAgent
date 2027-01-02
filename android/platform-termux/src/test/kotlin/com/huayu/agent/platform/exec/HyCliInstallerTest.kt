@@ -295,7 +295,11 @@ class HyCliInstallerTest {
             assertEquals("codex live", (installer.checkStatus("codex") as HyCliStatus.Installed).version)
             val offline = HyCliInstaller(router, metaDir, npmInstaller = registry)
             assertEquals("1.2.3", (offline.checkStatus("codex") as HyCliStatus.Installed).version)
-            response = HyNodeResult(1, "", "  failure token=hidden\n", false)
+            response = HyNodeResult(125, "problem token=hidden " + "x".repeat(300), "  ", false)
+            val disconnected = installer.checkStatus("codex") as HyCliStatus.Error
+            assertEquals(240, disconnected.error.message.length)
+            assertTrue(disconnected.error.message.startsWith("problem [REDACTED]"))
+            response = HyNodeResult(1, "ignored", "  failure token=hidden\n", false)
             val failed = installer.upgrade("codex") as HyCliInstallState.Failed
             assertEquals(HyCliErrorCode.VERIFICATION_FAILED, failed.error.code)
             assertEquals("failure [REDACTED]", failed.error.message)
