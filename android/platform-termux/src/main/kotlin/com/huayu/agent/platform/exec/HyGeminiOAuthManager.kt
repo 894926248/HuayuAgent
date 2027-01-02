@@ -110,7 +110,7 @@ class HyGeminiOAuthManager internal constructor(
             node.run(listOf("--require", shim.absolutePath, entry.absolutePath, "-p", "ping"), home.absolutePath,
                 mapOf("HOME" to home.absolutePath, "NO_COLOR" to "1", "GEMINI_CLI_NO_RELAUNCH" to "1",
                     // Gemini checks for a display on Linux; Android handles the browser launch.
-                    "DISPLAY" to ":0", "HY_OAUTH_URL_FILE" to relay.absolutePath), timeoutMs = 180_000L)
+                    "DISPLAY" to ":0", "HY_OAUTH_URL_FILE" to relay.absolutePath), timeoutMs = 180_000L, keepAliveForeground = true)
         }
         // Never open a stale URL from the final transcript after the loopback server has exited.
         while (!process.isCompleted) {

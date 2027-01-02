@@ -249,4 +249,12 @@
     <string name="app_cli_rotate">Rotate when quota runs out</string>
     <string name="app_cli_rotate_hint">Enable on at least two keys. Keys switch only after a request fails due to quota limits.</string>
     <string name="app_cli_account_error">Could not access credentials. Check the details and try again.</string>
+    <string name="app_gemini_auto">Gemini CLI · Auto</string>
+    <string name="app_gemini_pro">Gemini 2.5 Pro · CLI</string>
+    <string name="app_gemini_flash">Gemini 2.5 Flash · CLI</string>
+    <string name="app_gemini_failed">Gemini CLI failed (exit code %1$d). Check your account and model access.</string>
+    <string name="app_gemini_unavailable">Could not run Gemini CLI. Check the installation and active account.</string>
+    <string name="app_gemini_timeout">Gemini CLI timed out after 120 seconds.</string>
+    <string name="app_gemini_empty">Gemini CLI returned an empty reply.</string>
+    <string name="app_gemini_rotated">The account reached its quota. Gemini CLI switched accounts and retried once.</string>
 </resources>

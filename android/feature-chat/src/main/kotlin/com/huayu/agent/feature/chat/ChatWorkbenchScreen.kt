@@ -106,6 +106,7 @@ import com.huayu.agent.design.DawnToolChecklistCard
 import com.huayu.agent.design.DawnToolChecklistItem
 import java.util.UUID
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -117,6 +118,9 @@ import kotlinx.coroutines.launch
 @Composable
 fun ChatWorkbenchScreen(
     rpcClient: CoreRpcClient? = null,
+    cliChannel: String,
+    cliModels: List<ModelOption>,
+    sendCliPrompt: suspend (model: String, prompt: String) -> String,
     modifier: Modifier = Modifier,
 ) {
     val gateway = remember(rpcClient) { ChatRpcGateway(rpcClient) }
@@ -171,7 +175,17 @@ fun ChatWorkbenchScreen(
     val samplePhoto = stringResource(R.string.chat_attach_sample_photo)
     val sampleFile = stringResource(R.string.chat_attach_sample_file)
 
-    val activeModelChipLabel = state.activeModel?.takeIf { it.isNotBlank() } ?: unconfiguredModelLabel
+    var cliJob by remember { mutableStateOf<Job?>(null) }
+    val cliSelected = state.activeChannel == cliChannel
+    val cliModel = cliModels.firstOrNull { cliSelected && it.modelId == state.activeModel }
+    LaunchedEffect(cliModels) {
+        if (state.activeModel == null || (cliSelected && cliModel == null)) {
+            val automatic = cliModels.firstOrNull()
+            state = state.copy(activeChannel = automatic?.channel, activeModel = automatic?.modelId)
+        }
+    }
+    val activeModelChipLabel = if (cliSelected) cliModel?.displayName ?: unconfiguredModelLabel
+        else state.activeModel?.takeIf { it.isNotBlank() } ?: unconfiguredModelLabel
     val contextSnapshot = remember(
         state.messages,
         state.attachedFiles,
@@ -181,9 +195,9 @@ fun ChatWorkbenchScreen(
         computeContextSnapshot(state)
     }
 
-    LaunchedEffect(state.activeModel, rpcClient) {
+    LaunchedEffect(state.activeModel, state.activeChannel, rpcClient) {
         val modelId = state.activeModel?.trim().orEmpty()
-        if (modelId.isEmpty()) {
+        if (cliSelected || modelId.isEmpty()) {
             state = state.copy(contextWindowTokens = null)
         } else {
             val fetched = gateway.fetchContextWindowTokens(modelId)
@@ -207,7 +221,8 @@ fun ChatWorkbenchScreen(
         }
         val targetChannel = state.activeChannel?.trim().orEmpty()
         val targetModel = state.activeModel?.trim().orEmpty()
-        if (targetChannel.isEmpty() || targetModel.isEmpty()) {
+        if (state.isStreaming) return
+        if (targetChannel.isEmpty() || targetModel.isEmpty() || (cliSelected && cliModel == null)) {
             state = state.copy(errorMessage = noModelErr)
             return
         }
@@ -241,8 +256,10 @@ fun ChatWorkbenchScreen(
             activeRunId = assistantId,
             errorMessage = null,
         )
-        scope.launch {
-            val result = gateway.sendMessage(
+        val job = scope.launch {
+            val result = if (cliSelected) {
+                Result.success(ChatReplyPayload(text = sendCliPrompt(targetModel, text)))
+            } else gateway.sendMessage(
                 prompt = text,
                 channel = targetChannel,
                 model = targetModel,
@@ -296,6 +313,7 @@ fun ChatWorkbenchScreen(
                 },
             )
         }
+        if (cliSelected) cliJob = job
     }
 
     fun stopActiveRun() {
@@ -320,7 +338,9 @@ fun ChatWorkbenchScreen(
                 }
             },
         )
-        if (runId != null) {
+        if (cliJob?.isActive == true) {
+            cliJob?.cancel()
+        } else if (runId != null) {
             scope.launch { gateway.cancelRun(runId) }
         }
     }
@@ -514,9 +534,9 @@ fun ChatWorkbenchScreen(
         ModelPickerSheet(
             activeChannel = state.activeChannel,
             activeModel = state.activeModel,
-            models = availableModelsForPool(state.keyPool),
+            models = availableModelsForPool(state.keyPool) + cliModels,
             onSelectModel = { option ->
-                val changed = option.modelId != state.activeModel
+                val changed = option.modelId != state.activeModel || option.channel != state.activeChannel
                 state = state.copy(
                     activeChannel = option.channel,
                     activeModel = option.modelId,
@@ -562,7 +582,7 @@ fun ChatWorkbenchScreen(
             },
             onRemoveEntry = { id ->
                 val updatedPool = state.keyPool.filterNot { it.id == id }
-                val remaining = availableModelsForPool(updatedPool)
+                val remaining = availableModelsForPool(updatedPool) + cliModels
                 val stillValid = remaining.any {
                     it.channel == state.activeChannel && it.modelId == state.activeModel
                 }

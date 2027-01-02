@@ -41,18 +41,25 @@ class HyCliSessionRunner internal constructor(
         """(?i)\b(?:HTTP(?:/\d(?:\.\d)?)?(?:\s+(?:status|error))?\s*[:=]?\s*429|429\s+too many requests|RESOURCE_EXHAUSTED|quota\s+exceeded)\b|["'](?:code|status)["']\s*:\s*429\b""",
     )
 
-    suspend fun runPrompt(cliId: String, prompt: String, timeoutMs: Long): HyCliPromptResult = withContext(Dispatchers.IO) {
+    suspend fun runPrompt(
+        cliId: String, prompt: String, timeoutMs: Long, model: String? = null,
+    ): HyCliPromptResult = withContext(Dispatchers.IO) {
         require(prompt.isNotBlank() && '\u0000' !in prompt && timeoutMs > 0)
         sessions.withLock {
             val js = resolveEntry(cliId)
             val first = checkNotNull(accounts.list(cliId).singleOrNull { it.active }) { "No active CLI account" }
-            val (result, retry) = attempt(first, js, prompt, timeoutMs, true)
-            if (retry == null) result else attempt(retry, js, prompt, timeoutMs, false).first.copy(rotatedFromAccountId = first.id)
+            val modelArgs = if (model == null || model == "gemini-cli-auto") emptyList() else {
+                require(cliId == "gemini" && model.isNotBlank() && !model.startsWith('-'))
+                listOf("-m", model)
+            }
+            val (result, retry) = attempt(first, js, prompt, modelArgs, timeoutMs, true)
+            if (retry == null) result else attempt(retry, js, prompt, modelArgs, timeoutMs, false)
+                .first.copy(rotatedFromAccountId = first.id)
         }
     }
 
     private suspend fun attempt(
-        account: AccountRecord, js: File, prompt: String, timeoutMs: Long, allowRetry: Boolean,
+        account: AccountRecord, js: File, prompt: String, modelArgs: List<String>, timeoutMs: Long, allowRetry: Boolean,
     ): Pair<HyCliPromptResult, AccountRecord?> {
         val home = account.isolatedHomeDir
         val gemini = account.cliId == "gemini"
@@ -68,7 +75,7 @@ class HyCliSessionRunner internal constructor(
             Files.deleteIfExists(shim.toPath())
             Files.write(shim.toPath(), COMPAT.toByteArray(), java.nio.file.StandardOpenOption.CREATE_NEW)
             val args = listOf("--require", shim.path, js.path) +
-                if (gemini) listOf("--prompt=$prompt") else listOf("exec", "--skip-git-repo-check", "--", prompt)
+                if (gemini) modelArgs + "--prompt=$prompt" else listOf("exec", "--skip-git-repo-check", "--", prompt)
             val env = mutableMapOf("HOME" to home.path, "NO_COLOR" to "1")
             if (gemini) env["GEMINI_CLI_NO_RELAUNCH"] = "1"
             if (key != null) env[keyName] = key
