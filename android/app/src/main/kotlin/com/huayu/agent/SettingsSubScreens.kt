@@ -61,6 +61,7 @@ import com.huayu.agent.platform.exec.HyCliCatalog
 import com.huayu.agent.platform.exec.HyCliCatalogEntry
 import com.huayu.agent.platform.exec.HyCliError
 import com.huayu.agent.platform.exec.HyCliInstallMetadata
+import com.huayu.agent.platform.exec.HyCliInstallMethod
 import com.huayu.agent.platform.exec.HyCliInstallState
 import com.huayu.agent.platform.exec.HyCliStatus
 import com.huayu.agent.platform.exec.HyExecBackendKind
@@ -484,6 +485,7 @@ internal fun OfficialCliHubSheet(
                     val (badgeText, badgeTone) = cliBadgeForState(rowState)
                     DawnListRow(
                         title = entry.displayName,
+                        subtitle = cliRuntimeBadgeText(entry),
                         trailing = {
                             DawnStatusBadge(text = badgeText, tone = badgeTone)
                         },
@@ -544,14 +546,24 @@ internal fun CliDetailActionSheet(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = entry.id,
-                    style = DawnTextStyles.mono,
-                    color = DawnPalette.textSecondary(),
-                )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = entry.id,
+                        style = DawnTextStyles.mono,
+                        color = DawnPalette.textSecondary(),
+                    )
+                    DawnStatusBadge(
+                        text = cliRuntimeBadgeText(entry),
+                        tone = DawnBadgeTone.Neutral,
+                    )
+                }
                 DawnStatusBadge(text = badgeText, tone = badgeTone)
             }
 
@@ -794,6 +806,14 @@ internal fun CliInstallPlanDialog(
 }
 
 @Composable
+private fun cliRuntimeBadgeText(entry: HyCliCatalogEntry): String =
+    if (entry.installMethod == HyCliInstallMethod.Npm) {
+        stringResource(R.string.app_cli_runtime_node22)
+    } else {
+        stringResource(R.string.app_cli_runtime_native_binary)
+    }
+
+@Composable
 private fun cliBadgeForState(rowState: CliRowUiState): Pair<String, DawnBadgeTone> {
     val installedVersion = rowState.installedVersion
     return when {
@@ -822,6 +842,7 @@ internal fun findHyVmMissingRuntimeStringResOrNull(rawMessage: String?): Int? {
     val upper = rawMessage?.trim()?.uppercase(Locale.ROOT).orEmpty()
     if (upper.isEmpty()) return null
     return when {
+        upper.contains("NATIVE_LINUX_TERMINAL_REQUIRED") -> R.string.app_cli_error_native_linux_terminal_required
         upper.contains("HYVM_IMAGE_NOT_INSTALLED") -> R.string.app_cli_missing_runtime_hyvm_image_not_installed
         upper.contains("HYVM_IMAGE_NOT_EXTRACTED") -> R.string.app_cli_missing_runtime_hyvm_image_not_extracted
         upper.contains("HYVM_PERMISSION_REQUIRED") -> R.string.app_cli_missing_runtime_hyvm_permission_required
