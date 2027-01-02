@@ -232,9 +232,9 @@
     <string name="app_cli_oauth_unavailable">此 CLI 暂不支持 OAuth 登录。</string>
     <string name="app_cli_sign_in">使用 Google 登录</string>
     <string name="app_cli_open_browser">打开浏览器</string>
-    <string name="app_cli_browser_hint">请在浏览器中完成 Google 登录，然后返回此处。</string>
+    <string name="app_cli_browser_hint">请在浏览器中完成 Google 授权，然后返回此处。登录限时 3 分钟。</string>
     <string name="app_cli_verifying">正在等待 Gemini CLI 确认登录…</string>
-    <string name="app_cli_tty">Gemini CLI 未保存凭据，此版本可能需要交互式终端（OAUTH_INTERACTIVE_TTY_REQUIRED）。</string>
+    <string name="app_cli_oauth_exit">Gemini CLI 未保存凭据（%1$s）。请重新添加账号。</string>
     <string name="app_cli_oauth_failed">无法启动登录，请确认已安装 Gemini CLI 后重试。</string>
     <string name="app_cli_browser_failed">没有可打开 Google 登录页面的浏览器。</string>
     <string name="app_cli_account_label">账号名称</string>

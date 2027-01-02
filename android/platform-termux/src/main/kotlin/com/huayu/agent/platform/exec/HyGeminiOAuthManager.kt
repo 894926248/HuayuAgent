@@ -4,11 +4,12 @@ import java.io.File
 import java.net.URI
 import java.net.URISyntaxException
 import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.StandardOpenOption
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -64,22 +65,31 @@ class HyGeminiOAuthManager internal constructor(
             val home = store.prepareGeminiHome()
             var committed = false
             try {
-                val shim = File(home, "hy-node-compat.cjs")
-                shim.writeText(COMPAT)
-                val config = Files.createDirectory(File(home, ".gemini").toPath())
-                Files.write(config.resolve("settings.json"), """{"security":{"auth":{"selectedType":"oauth-personal"}}}""".toByteArray())
+                seedSettings(home)
+                val shim = File(home, "hy-node-oauth-bridge.cjs")
                 val relay = File(home, ".hy-google-url")
-                val result = runCli(home, shim, entry, relay)
-                Files.deleteIfExists(relay.toPath())
+                val result = try {
+                    shim.writeText(BRIDGE)
+                    runCli(home, shim, entry, relay)
+                } finally {
+                    Files.deleteIfExists(relay.toPath())
+                    Files.deleteIfExists(File("${relay.path}.tmp").toPath())
+                    Files.deleteIfExists(shim.toPath())
+                }
                 status.value = State.Verifying
                 synchronized(this@HyGeminiOAuthManager) {
                     job.ensureActive()
-                    status.value = if (store.hasGeminiCredentials(home)) {
+                    val hasCredentials = store.hasGeminiCredentials(home) &&
+                        listOf("oauth_creds.json", "google_accounts.json").any { name ->
+                            val path = File(home, ".gemini/$name").toPath()
+                            Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && Files.size(path) > 0
+                        }
+                    status.value = if (hasCredentials) {
                         val account = store.finishGeminiLogin(home, label)
                         committed = true
-                        State.SignedIn(account)
-                    } else if (result?.exitCode == 127) State.Failed("OAUTH_RUNTIME_UNAVAILABLE")
-                    else State.Failed(OAUTH_INTERACTIVE_TTY_REQUIRED)
+                        if (!account.active) store.setActive(account.id)
+                        State.SignedIn(account.copy(active = true))
+                    } else State.Failed(exitDiagnostic(result))
                 }
             } finally {
                 if (!committed) store.deleteHome(home)
@@ -95,38 +105,44 @@ class HyGeminiOAuthManager internal constructor(
     }
 
     // Keep child failures inside the redaction boundary and join the VM before deleting its HOME.
-    private suspend fun runCli(home: File, shim: File, entry: File, relay: File): HyNodeResult? = coroutineScope {
+    private suspend fun runCli(home: File, shim: File, entry: File, relay: File): HyNodeResult = coroutineScope {
         val process = async {
-            node.run(listOf("--require", shim.path, entry.path), home.path,
-                mapOf("HOME" to home.path, "NO_COLOR" to "1", "GEMINI_CLI_NO_RELAUNCH" to "1"), 180_000)
+            node.run(listOf("--require", shim.absolutePath, entry.absolutePath, "-p", "ping"), home.absolutePath,
+                mapOf("HOME" to home.absolutePath, "NO_COLOR" to "1", "GEMINI_CLI_NO_RELAUNCH" to "1",
+                    "HY_OAUTH_URL_FILE" to relay.absolutePath), timeoutMs = 180_000L)
         }
-        // HyNodeRunner returns stdio only on exit. Relay the URL while its loopback listener is alive.
-        fun publish(url: String) {
-            status.value = State.WaitingBrowserAuth(url, home.name, home)
-        }
+        // Never open a stale URL from the final transcript after the loopback server has exited.
         while (!process.isCompleted) {
-            if (relay.isFile && status.value == State.Preparing) {
-                extractAuthorizationUrl(relay.readText())?.let(::publish)
+            if (relay.isFile) {
+                val url = relay.readText()
+                require(extractAuthorizationUrl(url) == url)
+                status.value = State.WaitingBrowserAuth(url, home.name, home)
+                break
             }
-            if (store.hasGeminiCredentials(home)) {
-                // Give the CLI time to finish writing its own credential and account files before stopping its UI.
-                delay(1_000)
-                if (!process.isCompleted) {
-                    process.cancelAndJoin()
-                    return@coroutineScope null
-                }
-            }
-            delay(200)
+            delay(250)
         }
-        val result = process.await()
-        if (status.value == State.Preparing) {
-            (extractAuthorizationUrl(result.stdout) ?: extractAuthorizationUrl(result.stderr))?.let(::publish)
-        }
-        result
+        process.await()
     }
 
     companion object {
-        const val OAUTH_INTERACTIVE_TTY_REQUIRED = "OAUTH_INTERACTIVE_TTY_REQUIRED"
+        internal fun seedSettings(home: File) {
+            val config = Files.createDirectories(File(home, ".gemini").toPath()).resolve("settings.json")
+            if (Files.notExists(config)) {
+                val settings = """{"security":{"auth":{"selectedType":"oauth-personal"}},"selectedAuthType":"oauth-personal"}"""
+                Files.write(config, settings.toByteArray(), StandardOpenOption.CREATE_NEW)
+            }
+        }
+
+        // Only fixed diagnostic identifiers may cross the CLI output boundary.
+        private fun exitDiagnostic(result: HyNodeResult): String {
+            val reason = when {
+                result.timedOut -> "TIMEOUT"
+                result.exitCode == 127 -> "RUNTIME_UNAVAILABLE"
+                else -> Regex("""\b(ENOENT|EACCES|EADDRINUSE|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|MODULE_NOT_FOUND|invalid_grant|access_denied)\b""")
+                    .find(result.stderr)?.value
+            }
+            return listOfNotNull("exit=${result.exitCode}", reason).joinToString(", ")
+        }
         private val urls = Regex("""(?<![\w:/=])https?://[^\s<>"'\p{Cntrl}]+""", RegexOption.IGNORE_CASE)
         fun extractAuthorizationUrl(output: String): String? = urls.findAll(output).firstNotNullOfOrNull { match ->
             val uri = try { URI(match.value) } catch (_: URISyntaxException) { return@firstNotNullOfOrNull null }
@@ -140,30 +156,51 @@ class HyGeminiOAuthManager internal constructor(
         }
 
         // Only the official CLI performs OAuth. No callback codes or stdio transcripts are imported.
-        private val COMPAT = """
-            if (process.platform === 'android') Object.defineProperty(process, 'platform', {value:'linux', configurable:true});
+        internal val BRIDGE = """
+            Object.defineProperty(process, 'platform', {value:'linux', configurable:true});
             delete process.env.GEMINI_API_KEY;
             delete process.env.GOOGLE_API_KEY;
             const fs = require('node:fs');
-            const path = require('node:path').join(process.env.HOME, '.hy-google-url');
+            const path = process.env.HY_OAUTH_URL_FILE;
             function relay(text) {
-              const url = text.match(/https:\/\/accounts\.google\.com\/o\/oauth2\/(?:v2\/)?auth\?[^\s<>"'\x00-\x1f]+/);
-              if (!url || fs.existsSync(path)) return;
-              const query = new URL(url[0]).searchParams;
-              if (['access_token','refresh_token','id_token','code','client_secret','key'].some(k => query.has(k))) return;
-              fs.writeFileSync(path + '.tmp', url[0], {mode:0o600, flag:'wx'});
-              fs.renameSync(path + '.tmp', path);
+              const match = text.match(/(?<![\w:/=])https:\/\/accounts\.google\.com\/o\/oauth2\/(?:v2\/)?auth\?[^\s<>"'\x00-\x1f]+/);
+              if (!match) return false;
+              const url = new URL(match[0]);
+              if (url.protocol !== 'https:' || url.hostname !== 'accounts.google.com' || url.hash) return false;
+              for (const key of url.searchParams.keys()) {
+                if (['access_token','refresh_token','id_token','code','client_secret','key'].includes(key.toLowerCase())) return false;
+              }
+              if (!fs.existsSync(path)) {
+                fs.writeFileSync(path + '.tmp', match[0], {mode:0o600, flag:'wx'});
+                fs.renameSync(path + '.tmp', path);
+              }
+              return true;
             }
             for (const stream of [process.stdout, process.stderr]) {
               const write = stream.write.bind(stream);
               stream.write = (chunk, ...args) => { relay(chunk.toString()); return write(chunk, ...args); };
             }
             const cp = require('node:child_process');
-            const spawn = cp.spawn;
-            cp.spawn = function(cmd, args, ...rest) {
-              if (Array.isArray(args)) for (const arg of args) relay(String(arg));
-              return spawn.call(this, cmd, args, ...rest);
-            };
+            for (const method of ['spawn', 'execFile']) {
+              const original = cp[method];
+              cp[method] = function(cmd, args, ...rest) {
+                if (!Array.isArray(args) || !args.some(arg => typeof arg === 'string' &&
+                    arg.startsWith('https://accounts.google.com/') && relay(arg))) {
+                  return original.apply(this, arguments);
+                }
+                const child = new (require('node:events').EventEmitter)();
+                child.unref = () => child;
+                process.nextTick(() => {
+                  child.emit('spawn');
+                  child.exitCode = 0;
+                  child.emit('exit', 0, null);
+                  child.emit('close', 0, null);
+                  const callback = rest.at(-1);
+                  if (method === 'execFile' && typeof callback === 'function') callback(null, '', '');
+                });
+                return child;
+              };
+            }
             require('node:module').syncBuiltinESMExports();
         """.trimIndent()
     }
