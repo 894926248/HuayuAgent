@@ -283,7 +283,7 @@ class HyCliInstallerTest {
                 assertEquals(dir.absolutePath, request.cwd)
                 val home = File(metaDir, "probe-homes/codex").canonicalFile
                 assertTrue(home.isDirectory)
-                assertEquals(listOf("HOME=$home"), request.env.toList())
+                assertEquals(listOf("HOME=$home", "GEMINI_CLI_NO_RELAUNCH=1", "NO_COLOR=1"), request.env.toList())
                 response
             }
             val installer = HyCliInstaller(router, metaDir, npmInstaller = registry, nodeRunner = runner)

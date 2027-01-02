@@ -3,6 +3,7 @@
 #include <android/log.h>
 #include <cerrno>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <cstdio>
 #include <cstdlib>
@@ -91,7 +92,13 @@ int runCli(const node::InitializationResult& init, const std::string& statusPath
         fflush(stdout);
         fflush(stderr);
         recordExit(statusPath, code);
-        __android_log_print(ANDROID_LOG_INFO, "HyNodeBridge", "process.exit status=%d", code);
+        const auto bytes = [](int fd) -> long long {
+            struct stat info;
+            return fstat(fd, &info) == 0 ? info.st_size : -1;
+        };
+        __android_log_print(ANDROID_LOG_INFO, "HyNodeBridge",
+                            "process.exit status=%d stdoutBytes=%lld stderrBytes=%lld",
+                            code, bytes(STDOUT_FILENO), bytes(STDERR_FILENO));
         node::DefaultProcessExitHandler(current, code);
     });
     if (node::LoadEnvironment(env, node::StartExecutionCallback{}).IsEmpty()) return 1;
