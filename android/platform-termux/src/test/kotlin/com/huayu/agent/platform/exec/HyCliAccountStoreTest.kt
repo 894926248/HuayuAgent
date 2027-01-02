@@ -63,6 +63,38 @@ class HyCliAccountStoreTest {
         assertFalse(store.list("gemini").single { it.id == c.id }.active)
     }
 
+    @Test fun keysAndAccountsNeverMixEvenWhenRotationIsEnabled() {
+        val store = store()
+        val key = store.addApiKey("gemini", "work", "secret-value", true)
+        val id = java.util.UUID.randomUUID().toString()
+        val oauth = store.addOAuthAccount("gemini", "personal", id)
+        store.addOAuthAccount("codex", "other")
+        assertEquals(id, oauth.id)
+        assertEquals(listOf(oauth), store.listAccounts("gemini"))
+        assertEquals(listOf(key), store.listApiKeys("gemini"))
+        store.setAutoRotate(oauth.id, true)
+        assertNull(store.markRateLimitedAndRotate("gemini", key.id, 100, 10))
+        assertThrows(IllegalArgumentException::class.java) { store.addOAuthAccount("gemini", "bad", "../outside") }
+    }
+
+    @Test fun credentialPresenceIsLocalAndNeverCopiedToMetadata() {
+        val store = store()
+        val a = store.addOAuthAccount("gemini", "a")
+        val b = store.addOAuthAccount("gemini", "b")
+        val dir = File(a.isolatedHomeDir, ".gemini").apply { mkdir() }
+        for (name in listOf("oauth_creds.json", "google_accounts.json")) {
+            val marker = File(dir, name)
+            marker.writeText("opaque-test-marker")
+            assertTrue(store.hasOAuthCredentials(a))
+            assertFalse(store.hasOAuthCredentials(b))
+            store.setActive(a.id)
+            assertFalse(File(temp.root, "accounts.json").readText().contains("opaque-test-marker"))
+            assertNull(vault.get(a.id))
+            assertTrue(marker.delete())
+            assertFalse(store.hasOAuthCredentials(a))
+        }
+    }
+
     @Test fun invalidInputsAndTamperedHomeFailClosed() {
         val accounts = store()
         assertThrows(IllegalArgumentException::class.java) { accounts.addApiKey(" Gemini ", "a", "key") }

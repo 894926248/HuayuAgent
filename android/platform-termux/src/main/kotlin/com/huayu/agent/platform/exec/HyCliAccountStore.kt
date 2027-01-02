@@ -97,6 +97,27 @@ class HyCliAccountStore(private val accountHomesRoot: File, private val vault: H
     @Synchronized
     fun list(cliId: String) = read().filter { it.cliId == cliId }
 
+    fun listAccounts(cliId: String) = list(cliId).filter { it.authKind == CliAuthKind.OAuthHome }
+    fun listApiKeys(cliId: String) = list(cliId).filter { it.authKind == CliAuthKind.ApiKey }
+
+    fun addOAuthAccount(cliId: String, label: String, accountId: String? = null) =
+        add(cliId, label, null, false, accountId ?: UUID.randomUUID().toString())
+
+    fun hasOAuthCredentials(account: AccountRecord): Boolean {
+        if (account.authKind != CliAuthKind.OAuthHome || account.cliId != "gemini") return false
+        val home = File(accountHomesRoot.canonicalFile, "gemini/${account.id}")
+        require(UUID.fromString(account.id).toString() == account.id && account.isolatedHomeDir.canonicalFile == home)
+        return hasGeminiCredentials(home)
+    }
+
+    internal fun hasGeminiCredentials(home: File): Boolean {
+        val dir = File(home, ".gemini")
+        return dir.canonicalFile == File(home.canonicalFile, ".gemini") &&
+            listOf("oauth_creds.json", "google_accounts.json").any {
+                Files.isRegularFile(File(dir, it).toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+            }
+    }
+
     fun addApiKey(cliId: String, label: String, apiKey: String, autoRotateOnQuota: Boolean = false): AccountRecord {
         require(apiKey.isNotBlank() && apiKey.none { it.isWhitespace() || it.isISOControl() } && apiKey !in label)
         return add(cliId, label, apiKey, autoRotateOnQuota)
@@ -106,15 +127,38 @@ class HyCliAccountStore(private val accountHomesRoot: File, private val vault: H
         add(cliId, label, null, autoRotateOnQuota)
 
     @Synchronized
-    private fun add(cliId: String, label: String, apiKey: String?, rotate: Boolean): AccountRecord {
+    private fun add(cliId: String, label: String, apiKey: String?, rotate: Boolean,
+                    id: String = UUID.randomUUID().toString(), preparedHome: File? = null): AccountRecord {
         val entry = requireNotNull(HyCliCatalog.findById(cliId))
         require(entry.id == cliId && entry.runtimeKind == HyCliRuntimeKind.EmbeddedNode)
         require(label.isNotBlank() && label.length <= 80 && label.none { it.isISOControl() })
         val records = read()
-        val id = UUID.randomUUID().toString()
-        val home = File(accountHomesRoot, "$cliId/$id").absoluteFile
+        require(UUID.fromString(id).toString() == id && records.none { it.id == id })
+        val home = preparedHome ?: createHome(cliId, id)
         val record = AccountRecord(id, cliId, label.trim(), if (apiKey == null) CliAuthKind.OAuthHome else CliAuthKind.ApiKey,
             home, System.currentTimeMillis(), records.none { it.cliId == cliId }, rotate, null)
+        try {
+            if (apiKey != null) vault.put(id, apiKey)
+            save(records + record)
+        } catch (failure: Exception) {
+            if (preparedHome == null) Files.delete(home.toPath())
+            if (apiKey != null) vault.remove(id)
+            throw failure
+        }
+        return record
+    }
+
+    // Do not publish a pending login as an active credential, even if the process dies.
+    internal fun prepareGeminiHome() = createHome("gemini", UUID.randomUUID().toString())
+
+    internal fun finishGeminiLogin(home: File, label: String): AccountRecord {
+        check(home.canonicalFile == File(accountHomesRoot.canonicalFile, "gemini/${home.name}"))
+        check(hasGeminiCredentials(home))
+        return add("gemini", label, null, false, home.name, home)
+    }
+
+    private fun createHome(cliId: String, id: String): File {
+        val home = File(accountHomesRoot, "$cliId/$id").absoluteFile
         Files.createDirectories(home.parentFile!!.toPath())
         check(home.parentFile!!.canonicalFile == File(accountHomesRoot.canonicalFile, cliId))
         val path = home.toPath()
@@ -124,15 +168,7 @@ class HyCliAccountStore(private val accountHomesRoot: File, private val vault: H
             // Windows JVM tests inherit the temporary directory ACL.
             Files.createDirectory(path)
         }
-        try {
-            if (apiKey != null) vault.put(id, apiKey)
-            save(records + record)
-        } catch (failure: Exception) {
-            Files.delete(path)
-            if (apiKey != null) vault.remove(id)
-            throw failure
-        }
-        return record
+        return home
     }
 
     @Synchronized
@@ -158,8 +194,12 @@ class HyCliAccountStore(private val accountHomesRoot: File, private val vault: H
         val next = remaining.firstOrNull { it.cliId == target.cliId }
         save(remaining.map { if (target.active && it == next) it.copy(active = true) else it })
         if (target.authKind == CliAuthKind.ApiKey) vault.remove(id)
+        deleteHome(target.isolatedHomeDir)
+    }
+
+    internal fun deleteHome(home: File) {
         // Do not follow symlinks placed by a CLI inside HOME.
-        Files.walk(target.isolatedHomeDir.toPath()).use { paths ->
+        Files.walk(home.toPath()).use { paths ->
             paths.sorted(Comparator.reverseOrder()).forEach { Files.delete(it) }
         }
     }
@@ -176,7 +216,7 @@ class HyCliAccountStore(private val accountHomesRoot: File, private val vault: H
         val failed = accounts.single { it.id == id }
         val index = accounts.indexOf(failed)
         val next = if (rotate && failed.active && failed.autoRotateOnQuota) {
-            (accounts.drop(index + 1) + accounts.take(index)).firstOrNull { it.autoRotateOnQuota && !it.cooling(nowMs) }
+            (accounts.drop(index + 1) + accounts.take(index)).firstOrNull { it.authKind == failed.authKind && it.autoRotateOnQuota && !it.cooling(nowMs) }
         } else null
         val updated = all.map {
             when (it) {
