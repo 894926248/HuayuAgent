@@ -109,7 +109,8 @@ class HyGeminiOAuthManager internal constructor(
         val process = async {
             node.run(listOf("--require", shim.absolutePath, entry.absolutePath, "-p", "ping"), home.absolutePath,
                 mapOf("HOME" to home.absolutePath, "NO_COLOR" to "1", "GEMINI_CLI_NO_RELAUNCH" to "1",
-                    "HY_OAUTH_URL_FILE" to relay.absolutePath), timeoutMs = 180_000L)
+                    // Gemini checks for a display on Linux; Android handles the browser launch.
+                    "DISPLAY" to ":0", "HY_OAUTH_URL_FILE" to relay.absolutePath), timeoutMs = 180_000L)
         }
         // Never open a stale URL from the final transcript after the loopback server has exited.
         while (!process.isCompleted) {
@@ -199,6 +200,23 @@ class HyGeminiOAuthManager internal constructor(
                   if (method === 'execFile' && typeof callback === 'function') callback(null, '', '');
                 });
                 return child;
+              };
+            }
+            // Add Account already requested opening the browser, not any other CLI action.
+            // Both module names normally resolve to the same object. Wrap it only once.
+            for (const readline of new Set([require('node:readline'), require('readline')])) {
+              const createInterface = readline.createInterface;
+              readline.createInterface = function(...args) {
+                const rl = createInterface.apply(this, args);
+                const question = rl.question;
+                rl.question = function(prompt, callback) {
+                  if (typeof prompt === 'string' && typeof callback === 'function' &&
+                      prompt.includes('Opening authentication page in your browser') && prompt.includes('[Y/n]')) {
+                    return callback('Y');
+                  }
+                  return question.apply(this, arguments);
+                };
+                return rl;
               };
             }
             require('node:module').syncBuiltinESMExports();

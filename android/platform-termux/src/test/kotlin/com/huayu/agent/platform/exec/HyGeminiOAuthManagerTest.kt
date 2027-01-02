@@ -51,13 +51,22 @@ class HyGeminiOAuthManagerTest {
         assertTrue(js.contains("fs.renameSync(path + '.tmp', path)"))
     }
 
+    @Test fun bridgeConfirmsOnlyTheBrowserLaunchQuestion() {
+        val js = HyGeminiOAuthManager.BRIDGE
+        assertTrue(js.contains("require('node:readline'), require('readline')"))
+        assertTrue(js.contains("prompt.includes('Opening authentication page in your browser') && prompt.includes('[Y/n]')"))
+        assertTrue(js.contains("return callback('Y');"))
+        assertTrue(js.contains("return question.apply(this, arguments);"))
+    }
+
     @Test fun liveBrowserFlowCommitsOnlyAfterMarkerAndNeverCopiesSecrets() = runBlocking {
         val exit = CompletableDeferred<Unit>()
         store.addApiKey("gemini", "first", "private-key")
         val manager = manager { request ->
             val home = File(request.cwd)
             val relay = File(home, ".hy-google-url")
-            assertEquals(setOf("HOME=$home", "NO_COLOR=1", "GEMINI_CLI_NO_RELAUNCH=1", "HY_OAUTH_URL_FILE=$relay"), request.env.toSet())
+            assertEquals(setOf("HOME=$home", "NO_COLOR=1", "GEMINI_CLI_NO_RELAUNCH=1", "DISPLAY=:0",
+                "HY_OAUTH_URL_FILE=$relay"), request.env.toSet())
             val bridge = File(home, "hy-node-oauth-bridge.cjs")
             assertEquals(HyGeminiOAuthManager.BRIDGE, bridge.readText())
             assertEquals(listOf("node", "--require", bridge.path, File(temp.root, "gemini.js").path, "-p", "ping"), request.argv.toList())
