@@ -952,7 +952,7 @@ class HyCliInstaller(
             val result = nodeRunner.run(
                 args = listOf(js.absolutePath, "--version"),
                 cwd = dir.absolutePath,
-                env = mapOf("HOME" to home.absolutePath),
+                env = mapOf("HOME" to home.absolutePath, "GEMINI_CLI_NO_RELAUNCH" to "1", "NO_COLOR" to "1"),
                 timeoutMs = 20_000L,
             )
             val output = parseVersion(result.stdout)
