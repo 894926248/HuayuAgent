@@ -80,8 +80,8 @@ jobs:
           export CXX="$CC++" AR="$LLVM/bin/llvm-ar"
           export LINK="$CXX" LDFLAGS='-Wl,-z,max-page-size=16384'
           export CC_host=gcc CXX_host=g++ LINK_host=g++ AR_host=ar
-          # Android NDK r28 Bionic omits LLONG_MAX transitively in libuv linux.c.
-          sed -i '1i #include <limits.h>' deps/uv/src/unix/linux.c
+          # Android NDK r28 Bionic omits LLONG_MAX in libuv linux.c under Node's flags.
+          sed -i 's/\bLLONG_MAX\b/__LONG_LONG_MAX__/g' deps/uv/src/unix/linux.c
           # Android's unversioned .so suffix makes GYP set SONAME to libnode.so.
           ./configure --shared --dest-os=android --dest-cpu=arm64 --cross-compiling \
             --with-intl=small-icu --without-inspector --without-node-snapshot \
