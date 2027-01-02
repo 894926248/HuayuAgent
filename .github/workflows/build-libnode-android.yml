@@ -44,7 +44,7 @@ jobs:
       - name: Install build tools and pinned NDK
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential python3 ninja-build pkg-config nasm xz-utils
+          sudo apt-get install -y build-essential python3 ninja-build pkg-config nasm xz-utils patch
           sdkmanager="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager"
           test -x "$sdkmanager"
           yes | "$sdkmanager" --licenses > /dev/null || true
@@ -74,7 +74,7 @@ jobs:
         working-directory: node
         run: |
           # Node 22 android-configure hardcodes its configure arguments. Mirror its
-          # GYP settings here so we can request a shared build without source patches.
+          # GYP settings here so we can request a shared build.
           export GYP_DEFINES="target_arch=arm64 v8_target_arch=arm64 android_target_arch=arm64 host_os=linux OS=android android_ndk_path=$ANDROID_NDK_HOME"
           export CC="$LLVM/bin/aarch64-linux-android${API_LEVEL}-clang"
           export CXX="$CC++" AR="$LLVM/bin/llvm-ar"
@@ -82,10 +82,48 @@ jobs:
           export CC_host=gcc CXX_host=g++ LINK_host=g++ AR_host=ar
           # Android NDK r28 Bionic omits LLONG_MAX in libuv linux.c under Node's flags.
           sed -i 's/\bLLONG_MAX\b/__LONG_LONG_MAX__/g' deps/uv/src/unix/linux.c
+          # Node 22.14 has no --without-sqlite. Omit the bundled engine and both
+          # experimental consumers rather than shipping a second storage backend.
+          sed -i -E '/src\/node_(sqlite|webstorage)\.(cc|h)/d' node.gyp
+          sed -i '/node_shared_sqlite=="false"/,/^    }],/d' node.gypi
+          sed -i -E '/V\((sqlite|webstorage)\)/d' src/node_binding.cc src/node_metadata.h
+          sed -i '/#include "sqlite3.h"/d; /sqlite = SQLITE_VERSION;/d' src/node_metadata.cc
+          sed -i '/"sqlite",/d' src/node_builtins.cc
+          sed -i -E '/AddOption\("--(experimental-sqlite|experimental-webstorage|localstorage-file)"/,/\);$/d' src/node_options.cc
+          sed -i -E '/^  setup(SQLite|WebStorage)\(\);/d; /^function setup(SQLite|WebStorage)\(/,/^}/d' lib/internal/process/pre_execution.js
+          sed -i "/^  'sqlite',/d; s/new SafeSet(\['sqlite'\])/new SafeSet()/" lib/internal/bootstrap/realm.js
+          rm lib/sqlite.js lib/internal/webstorage.js
+          # OS is Android for both toolsets, but trap-handler.h enables the arm64
+          # simulator on Linux x64. Supply its three sources only to host V8.
+          patch --fuzz=0 tools/v8_gypfiles/v8.gyp <<'PATCH'
+          --- a/tools/v8_gypfiles/v8.gyp
+          +++ b/tools/v8_gypfiles/v8.gyp
+          @@ -1142,4 +1142,11 @@
+                       ['v8_enable_webassembly==1', {
+                         'conditions': [
+          +                ['_toolset=="host" and host_os=="linux" and host_arch=="x64" and OS=="android"', {
+          +                  'sources': [
+          +                    '<(V8_ROOT)/src/trap-handler/handler-inside-posix.cc',
+          +                    '<(V8_ROOT)/src/trap-handler/handler-outside-posix.cc',
+          +                    '<(V8_ROOT)/src/trap-handler/handler-outside-simulator.cc',
+          +                  ],
+          +                }],
+                           ['((_toolset=="host" and host_arch=="arm64" or _toolset=="target" and target_arch=="arm64") and (OS=="linux" or OS=="mac" or OS=="ios")) or ((_toolset=="host" and host_arch=="x64" or _toolset=="target" and target_arch=="x64") and (OS=="linux" or OS=="mac"))', {
+                             'sources': [
+          PATCH
           # Android's unversioned .so suffix makes GYP set SONAME to libnode.so.
           ./configure --shared --dest-os=android --dest-cpu=arm64 --cross-compiling \
             --with-intl=small-icu --without-inspector --without-node-snapshot \
             --openssl-no-asm --partly-static
+          if grep -Eq 'libsqlite\.a|node_(sqlite|webstorage)\.o' out/libnode.target.mk; then
+            echo 'Unexpected SQLite dependency in libnode' >&2
+            exit 1
+          fi
+          # Android zlib references android_getCpuFeatures, which is not in Bionic.
+          # Link the NDK implementation and reject unresolved target symbols.
+          "$CC" -O2 -fPIC -fvisibility=hidden -c \
+            "$ANDROID_NDK_HOME/sources/android/cpufeatures/cpu-features.c" -o out/cpu-features.o
+          export LDFLAGS="$LDFLAGS -Wl,--no-undefined $PWD/out/cpu-features.o"
           make -C out -j"$(nproc)" BUILDTYPE=Release libnode
 
       - name: Stage libraries, public headers and notices
@@ -102,6 +140,7 @@ jobs:
           cp -R node/deps/{v8,uv}/include/. "$include/"
           cp node/LICENSE dist-libnode/LICENSE-node
           cp "$ANDROID_NDK_HOME/NOTICE" dist-libnode/NOTICE-ndk
+          cp "$ANDROID_NDK_HOME/sources/android/cpufeatures/NOTICE" dist-libnode/NOTICE-cpufeatures
           cp "$ANDROID_NDK_HOME/NOTICE.toolchain" dist-libnode/
 
       - name: Check ELF identity, SONAME and every LOAD alignment
