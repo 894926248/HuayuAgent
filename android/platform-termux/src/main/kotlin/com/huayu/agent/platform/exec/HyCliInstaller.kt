@@ -362,6 +362,7 @@ class HyCliInstaller(
     private val nodeRunner: HyNodeRunner? = null,
     // AVF availability alone does not imply executable storage for native Linux packages.
     private val vmSupportsNativeLinuxClis: Boolean = false,
+    private val linuxBridge: HyLinuxBridgeClient? = null,
 ) {
     @Volatile
     var currentState: HyCliInstallState = HyCliInstallState.Idle
@@ -412,6 +413,22 @@ class HyCliInstaller(
         preferredBackend: HyExecBackendKind? = null,
     ): HyCliStatus {
         val entry = HyCliCatalog.findById(cliId) ?: return HyCliStatus.UnknownCli(cliId)
+        if (useBridge(entry, preferredBackend)) {
+            return viaBridge(entry, { HyCliStatus.MissingRuntime(cliId, it.message) }) { bridge ->
+                val result = bridge.checkVersion(cliId)
+                when {
+                    result.exitCode == 127 -> {
+                        Files.deleteIfExists(metadataFileFor(cliId).toPath())
+                        HyCliStatus.NotInstalled(cliId)
+                    }
+                    !result.ok -> HyCliStatus.Error(cliId, HyCliError(HyCliErrorCode.VERIFICATION_FAILED, "Linux bridge", result.exitCode))
+                    else -> {
+                        val meta = recordBridgeVersion(entry, requireNotNull(result.version), loadMetadata(cliId)?.installedAtEpochMs ?: clockMs())
+                        HyCliStatus.Installed(cliId, meta.version, meta.backend, meta)
+                    }
+                }
+            }
+        }
         if (entry.runtimeKind == HyCliRuntimeKind.EmbeddedNode && npmInstaller != null && entry.npmPackage != null) {
             return withContext(Dispatchers.IO) {
                 try {
@@ -498,6 +515,18 @@ class HyCliInstaller(
 
         if (isCancelled()) {
             return HyCliUninstallResult.Cancelled(entry.id)
+        }
+
+        if (useBridge(entry, preferredBackend)) {
+            return viaBridge(entry, { HyCliUninstallResult.Failed(cliId, it) }) { bridge ->
+                if (isCancelled()) return@viaBridge HyCliUninstallResult.Cancelled(cliId)
+                val result = bridge.uninstall(cliId)
+                if (!result.ok) return@viaBridge HyCliUninstallResult.Failed(cliId,
+                    HyCliError(HyCliErrorCode.UNINSTALL_FAILED, result.stderr, result.exitCode))
+                Files.deleteIfExists(metadataFileFor(cliId).toPath())
+                currentState = HyCliInstallState.Idle
+                HyCliUninstallResult.Success(cliId, HyExecBackendKind.HyExtBridge)
+            }
         }
 
         if (entry.runtimeKind == HyCliRuntimeKind.EmbeddedNode && npmInstaller != null && entry.npmPackage != null) {
@@ -648,6 +677,20 @@ class HyCliInstaller(
         emit(HyCliInstallState.ResolvingBackend(entry.id), 0.1f)
         if (isCancelled()) {
             return emit(HyCliInstallState.Cancelled(entry.id, stage = "ResolvingBackend"))
+        }
+
+        if (useBridge(entry, preferredBackend)) {
+            val state = viaBridge<HyCliInstallState>(entry, { HyCliInstallState.Failed(cliId, it) }) { bridge ->
+                if (isCancelled()) return@viaBridge HyCliInstallState.Cancelled(cliId, "ResolvingBackend")
+                emit(HyCliInstallState.Installing(cliId, HyExecBackendKind.HyExtBridge, entry.displayName), 0.4f)
+                val result = bridge.install(cliId)
+                if (!result.ok) return@viaBridge HyCliInstallState.Failed(cliId,
+                    HyCliError(HyCliErrorCode.INSTALL_FAILED, result.stderr, result.exitCode))
+                emit(HyCliInstallState.Verifying(cliId, HyExecBackendKind.HyExtBridge), 0.9f)
+                val meta = recordBridgeVersion(entry, requireNotNull(result.version), clockMs())
+                HyCliInstallState.Installed(cliId, meta)
+            }
+            return emit(state, if (state is HyCliInstallState.Installed) 1f else lastFraction)
         }
 
         if (entry.runtimeKind == HyCliRuntimeKind.EmbeddedNode && npmInstaller != null && entry.npmPackage != null) {
@@ -989,9 +1032,33 @@ class HyCliInstaller(
         return HyCliStatus.Installed(entry.id, version, metadata.backend, metadata)
     }
 
+    private fun useBridge(entry: HyCliCatalogEntry, preferred: HyExecBackendKind?) =
+        linuxBridge != null && entry.runtimeKind == HyCliRuntimeKind.NativeLinuxTerminal &&
+            (preferred == null || preferred == HyExecBackendKind.HyExtBridge)
+
+    private suspend fun <T> viaBridge(
+        entry: HyCliCatalogEntry,
+        failed: (HyCliError) -> T,
+        operation: (HyLinuxBridgeClient) -> T,
+    ): T = withContext(Dispatchers.IO) {
+        val client = requireNotNull(linuxBridge)
+        try {
+            if (client.endpoint() == null || !client.health().ok) failed(nativeRuntimeRequired(entry))
+            else operation(client)
+        } catch (_: java.nio.file.FileSystemException) {
+            failed(HyCliError(HyCliErrorCode.METADATA_ERROR, "Linux bridge metadata I/O"))
+        } catch (_: IOException) {
+            failed(nativeRuntimeRequired(entry))
+        }
+    }
+
+    private fun recordBridgeVersion(entry: HyCliCatalogEntry, version: String, installedAt: Long) =
+        HyCliInstallMetadata(version, HyExecBackendKind.HyExtBridge, installedAt, entry.binaryName)
+            .also { persistMetadata(entry.id, it) }
+
     private fun nativeRuntimeRequired(entry: HyCliCatalogEntry) = HyCliError(
         HyCliErrorCode.MISSING_RUNTIME,
-        "NATIVE_LINUX_TERMINAL_REQUIRED: ${entry.displayName}. Open Android Linux Terminal and run setup manually.",
+        "NATIVE_LINUX_TERMINAL_REQUIRED: ${entry.displayName}. Connect the Linux bridge.",
     )
 
     private suspend fun resolveLinuxBackend(
@@ -1254,7 +1321,7 @@ class HyCliInstaller(
         }
 
         internal fun decodeMetadataJson(raw: String): HyCliInstallMetadata {
-            val map = HyCliFlatJsonParser(raw).parseObject()
+            val map = HyCliJsonParser(raw).parseObject()
             val backendName = map.requireString("backend")
             val backend = HyExecBackendKind.entries.firstOrNull { it.name == backendName }
                 ?: throw IllegalArgumentException("Unknown backend '$backendName'")
@@ -1266,7 +1333,7 @@ class HyCliInstaller(
             )
         }
 
-        private fun escapeJson(value: String): String = buildString(value.length + 4) {
+        internal fun escapeJson(value: String): String = buildString(value.length + 4) {
             for (ch in value) {
                 when (ch) {
                     '"' -> append("\\\"")
@@ -1310,10 +1377,13 @@ class HyCliInstaller(
     }
 }
 
-private class HyCliFlatJsonParser(private val input: String) {
+internal class HyCliJsonParser(private val input: String) {
     private var idx = 0
 
-    fun parseObject(): Map<String, Any> {
+    fun parseObject(): Map<String, Any> = readObject(0).also { ensureEof() }
+
+    private fun readObject(depth: Int): Map<String, Any> {
+        require(depth <= 4)
         val result = LinkedHashMap<String, Any>()
         skipWhitespace()
         expect('{')
@@ -1321,7 +1391,6 @@ private class HyCliFlatJsonParser(private val input: String) {
         if (peek() == '}') {
             idx++
             skipWhitespace()
-            ensureEof()
             return result
         }
         while (true) {
@@ -1332,17 +1401,20 @@ private class HyCliFlatJsonParser(private val input: String) {
             skipWhitespace()
             val value: Any = when (peek()) {
                 '"' -> parseString()
+                '{' -> readObject(depth + 1)
+                't' -> true.also { "true".forEach(::expect) }
+                'f' -> false.also { "false".forEach(::expect) }
+                'n' -> Unit.also { "null".forEach(::expect) }
                 '-', in '0'..'9' -> parseLong()
                 else -> throw IllegalArgumentException("Unsupported JSON value at index $idx")
             }
-            result[key] = value
+            require(result.put(key, value) == null) { "Duplicate JSON field" }
             skipWhitespace()
             when (peek()) {
                 ',' -> idx++
                 '}' -> {
                     idx++
                     skipWhitespace()
-                    ensureEof()
                     return result
                 }
                 else -> throw IllegalArgumentException("Expected ',' or '}' at index $idx")
@@ -1377,7 +1449,10 @@ private class HyCliFlatJsonParser(private val input: String) {
                         else -> throw IllegalArgumentException("Invalid escape '\\$esc'")
                     }
                 }
-                else -> out.append(ch)
+                else -> {
+                    require(ch >= ' ') { "Unescaped JSON control character" }
+                    out.append(ch)
+                }
             }
         }
         throw IllegalArgumentException("Unterminated JSON string")

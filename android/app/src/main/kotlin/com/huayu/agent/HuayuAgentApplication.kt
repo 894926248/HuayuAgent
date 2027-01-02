@@ -13,6 +13,7 @@ import com.huayu.agent.debugapi.DebugApiHost
 import com.huayu.agent.platform.browser.HyBrowserSessionController
 import com.huayu.agent.platform.browser.HyWebViewEngine
 import com.huayu.agent.platform.exec.AndroidKeystoreCliSecretVault
+import com.huayu.agent.platform.exec.HyLinuxBridgeClient
 import com.huayu.agent.platform.exec.HyCliAccountStore
 import com.huayu.agent.platform.exec.HyCliSessionRunner
 import com.huayu.agent.platform.exec.HyCliInstaller
@@ -66,6 +67,8 @@ class HuayuAgentApplication : Application(), DebugApiHost {
     lateinit var cliAccounts: HyCliAccountStore
         private set
     lateinit var cliSessions: HyCliSessionRunner
+        private set
+    lateinit var linuxBridge: HyLinuxBridgeClient
         private set
     lateinit var cliInstaller: HyCliInstaller
         private set
@@ -143,9 +146,12 @@ class HuayuAgentApplication : Application(), DebugApiHost {
         accountHomesDir = File(filesDir, ACCOUNTS_DIR)
         val npm = HyNpmRegistryInstaller(installRootDir = File(filesDir, "hyruntime/cli"))
         val node = HyNodeRunner(this)
-        cliAccounts = HyCliAccountStore(File(noBackupFilesDir, "cli-accounts"), AndroidKeystoreCliSecretVault(this))
+        val vault = AndroidKeystoreCliSecretVault(this)
+        linuxBridge = HyLinuxBridgeClient(File(noBackupFilesDir, "linux-bridge.json"), vault)
+        cliAccounts = HyCliAccountStore(File(noBackupFilesDir, "cli-accounts"), vault)
         cliSessions = HyCliSessionRunner(cliAccounts, node, npm)
         cliInstaller = HyCliInstaller(
+            linuxBridge = linuxBridge,
             router = execRouter,
             metadataDir = File(filesDir, HY_CLI_METADATA_DIR),
             npmInstaller = npm,
